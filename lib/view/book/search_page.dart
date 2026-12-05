@@ -1,16 +1,16 @@
-import 'dart:convert';
-
-import 'package:book/common/pic_widget.dart';
 import 'package:book/common/app_colors.dart';
 import 'package:book/common/common.dart';
-import 'package:book/common/local_store.dart';
+import 'package:book/common/pic_widget.dart';
 import 'package:book/model/search_model.dart';
-import 'package:book/route/routes.dart';
+import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_navigation.dart';
 import 'package:book/store/providers.dart';
+import 'package:book/widgets/pressable.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// 搜索页：对齐 WAP 的搜索头部、热门搜索、历史搜索与结果列表。
 class Search extends ConsumerStatefulWidget {
   final String type;
   final String name;
@@ -30,142 +30,270 @@ class _SearchState extends ConsumerState<Search> {
   late SearchModel searchModel;
   final TextEditingController controller = TextEditingController();
 
-  @override
-  Widget build(BuildContext context) {
-    final d = ref.watch(searchModelProvider);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Scaffold(
-      backgroundColor: dark ? AppColors.scaffoldDark : AppColors.scaffold,
-      appBar: AppBar(
-        title: buildSearchWidget(),
-        elevation: 0,
-        automaticallyImplyLeading: !widget.embedded,
-        titleSpacing: widget.embedded ? AppDimens.pagePadding : 0,
-      ),
-      body: d.showResult ? resultWidget(d) : suggestionWidget(d),
-    );
-  }
+  List<String> _hotWords = const [];
+  int _hotOffset = 0;
+  bool _loadingHot = true;
 
-  @override
-  void dispose() {
-    // Keep SearchModel state when embedded in MainShell tabs.
-    if (!widget.embedded) {
-      try {
-        searchModel.clear();
-      } catch (_) {}
-    }
-    // Don't dispose controller if SearchModel still holds it (embedded tab).
-    if (!widget.embedded) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
+  static const _fallbackHot = [
+    '穿越',
+    '赘婿',
+    '系统流',
+    '都市',
+    '历史',
+    '玄幻',
+    '悬疑',
+    '科幻',
+    '仙侠',
+    '游戏',
+  ];
 
   @override
   void initState() {
     super.initState();
-    // Non-listening read only — do not mutate / notify here (Riverpod forbids
-    // provider updates while the tree is building).
     searchModel = ref.read(searchModelProvider);
-    if (widget.type == "book" && widget.name != "") {
+    if (widget.type == 'book' && widget.name != '') {
       controller.text = widget.name;
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       initModel();
+      _loadHotWords();
     });
   }
 
+  @override
+  void dispose() {
+    if (!widget.embedded) {
+      try {
+        searchModel.clear();
+      } catch (_) {}
+    }
+    if (!widget.embedded) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
   void initModel() {
-    // Safe to mutate SearchModel after the first frame.
     searchModel.context = context;
     searchModel.controller = controller;
     searchModel.historyKey = PrefsKeys.bookSearchHistory;
     searchModel.initHistory();
   }
 
-  Widget buildSearchWidget() {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      height: AppDimens.searchBarHeight,
-      decoration: BoxDecoration(
-        color: dark ? AppColors.surfaceDark : const Color(0xFFF2F2F2),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      alignment: Alignment.center,
-      child: TextField(
-        controller: controller,
-        onSubmitted: (word) {
-          searchModel.search(word);
-        },
-        onChanged: (value) async {
-          setState(() {});
-        },
-        style: const TextStyle(fontSize: 14, height: 1.2),
-        autofocus: false,
-        textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(vertical: 8),
-          hintStyle: TextStyle(
-            fontSize: 14,
-            color: AppColors.textTertiary,
-          ),
-          prefixIcon: Icon(Icons.search, size: 20, color: AppColors.textSecondary),
-          prefixIconConstraints: const BoxConstraints(minWidth: 36),
-          suffixIcon: controller.text.isEmpty
-              ? null
-              : IconButton(
-                  icon: Icon(Icons.close, size: 18, color: AppColors.textSecondary),
-                  onPressed: () {
-                    controller.text = "";
-                    searchModel.reset();
-                    setState(() {});
-                  },
-                ),
-          hintText: "搜索书名或作者",
+  Future<void> _loadHotWords() async {
+    try {
+      final list = await PlatformApi.instance.rank(
+        type: 'sale',
+        period: 'week',
+      );
+      final words = list
+          .map((book) => book.title.trim())
+          .where((title) => title.isNotEmpty)
+          .take(12)
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _hotWords = words;
+        _loadingHot = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingHot = false);
+    }
+  }
+
+  List<String> get _visibleHot {
+    final source = _hotWords.isEmpty ? _fallbackHot : _hotWords;
+    if (source.length <= 10) return source;
+    return [
+      for (var i = 0; i < 10; i++) source[(_hotOffset + i) % source.length],
+    ];
+  }
+
+  void _useKeyword(String value) {
+    controller.text = value;
+    controller.selection = TextSelection.fromPosition(
+      TextPosition(offset: value.length),
+    );
+    searchModel.search(value);
+    setState(() {});
+  }
+
+  void _cancel() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).maybePop();
+    } else {
+      searchModel.reset();
+      controller.clear();
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = ref.watch(searchModelProvider);
+    final p = AppPalette.of(context);
+    return Scaffold(
+      backgroundColor: p.canvas,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _SearchHeader(
+              palette: p,
+              controller: controller,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (word) => searchModel.search(word),
+              onClear: () {
+                controller.text = '';
+                searchModel.reset();
+                setState(() {});
+              },
+              onCancel: _cancel,
+            ),
+            Expanded(
+              child: d.showResult
+                  ? _resultBody(d, p)
+                  : _suggestionBody(d, p),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget resultWidget(SearchModel model) {
-    // book_pic_width may never have been written; 0 makes itemExtent 0 → blank list.
-    var picW = SpUtil.getDouble(PrefsKeys.bookPicWidth, defValue: .0);
-    if (picW <= 0) {
-      picW = 72;
-    }
-    final picH = picW / .65;
-    final rowH = picH + 20; // vertical padding 10*2
-    return _resultBody(model, picW, picH, rowH);
+  Widget _suggestionBody(SearchModel model, AppPalette p) {
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '热门搜索',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: p.ink,
+                ),
+              ),
+              const Spacer(),
+              Pressable(
+                onTap: () => setState(() => _hotOffset += 1),
+                haptic: false,
+                child: Row(
+                  children: [
+                    Icon(
+                      CupertinoIcons.arrow_2_circlepath,
+                      size: 13,
+                      color: p.inkTertiary,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      '换一换',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: p.inkTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_loadingHot && _hotWords.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: CupertinoActivityIndicator(
+                  radius: 11,
+                  color: p.inkTertiary,
+                ),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final word in _visibleHot)
+                  _KeywordChip(
+                    text: word,
+                    palette: p,
+                    onTap: () => _useKeyword(word),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 26),
+          Row(
+            children: [
+              Text(
+                '历史搜索',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: p.ink,
+                ),
+              ),
+              const Spacer(),
+              if (model.searchHistory.isNotEmpty)
+                Pressable(
+                  onTap: () => model.clearHistory(),
+                  haptic: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      CupertinoIcons.trash,
+                      size: 16,
+                      color: p.inkTertiary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (model.searchHistory.isEmpty)
+            Text(
+              '暂无搜索历史',
+              style: TextStyle(fontSize: 12, color: p.inkTertiary),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final word in model.searchHistory)
+                  _KeywordChip(
+                    text: word,
+                    palette: p,
+                    onTap: () => _useKeyword(word),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
   }
 
-  Widget _resultBody(
-    SearchModel model,
-    double picW,
-    double picH,
-    double rowH,
-  ) {
-    // First-page search in flight — show spinner, not "empty".
+  Widget _resultBody(SearchModel model, AppPalette p) {
     if (model.loading && model.bks.isEmpty) {
-      final progress = model.totalSources > 0
-          ? '正在搜索书源…(${model.searchedSources}/${model.totalSources})'
-          : '正在搜索书源…';
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           const SizedBox(height: 140),
-          const Center(child: CupertinoActivityIndicator(radius: 14)),
+          Center(
+            child: CupertinoActivityIndicator(radius: 14, color: p.accent),
+          ),
           const SizedBox(height: 16),
           Center(
             child: Text(
-              progress,
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppColors.textSecondary,
-              ),
+              '正在搜索…',
+              style: TextStyle(fontSize: 13, color: p.inkSecondary),
             ),
           ),
         ],
@@ -174,19 +302,24 @@ class _SearchState extends ConsumerState<Search> {
     if (model.bks.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
+        children: [
+          const SizedBox(height: 120),
+          Icon(
+            CupertinoIcons.search,
+            size: 34,
+            color: p.inkTertiary,
+          ),
+          const SizedBox(height: 10),
           Center(
             child: Text(
               '暂无搜索结果',
-              style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+              style: TextStyle(fontSize: 14, color: p.inkSecondary),
             ),
           ),
         ],
       );
     }
 
-    final showFooter = model.loading || model.noMore;
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n.metrics.pixels >= n.metrics.maxScrollExtent - 200) {
@@ -194,153 +327,249 @@ class _SearchState extends ConsumerState<Search> {
         }
         return false;
       },
-      child: ListView.builder(
-        itemExtent: rowH,
-        // +1 footer row when loading more / no more.
-        itemCount: model.bks.length + (showFooter ? 1 : 0),
-        itemBuilder: (c, i) {
-          if (i >= model.bks.length) {
-            return SizedBox(
-              height: rowH,
-              child: Center(
-                child: model.loading
-                    ? const CupertinoActivityIndicator()
-                    : const Text(
-                        '到底了',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textTertiary,
+      child: Container(
+        color: p.sheet,
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          itemCount: model.bks.length + (model.loading || model.noMore ? 1 : 0),
+          itemBuilder: (c, i) {
+            if (i >= model.bks.length) {
+              return SizedBox(
+                height: 56,
+                child: Center(
+                  child: model.loading
+                      ? const CupertinoActivityIndicator()
+                      : Text(
+                          '到底了',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: p.inkTertiary,
+                          ),
+                        ),
+                ),
+              );
+            }
+            final item = model.bks[i];
+            return Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: p.hairline, width: 0.5),
+                ),
+              ),
+              child: Pressable(
+                haptic: false,
+                scale: 0.99,
+                onTap: () => openSearchItemDetail(context, item.bookUrl),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: PicWidget(
+                          item.coverUrl,
+                          width: 56,
+                          height: 74,
                         ),
                       ),
-              ),
-            );
-          }
-          var item = model.bks[i];
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () async {
-              final b = await model.openDetail(item);
-              if (b == null || !mounted) return;
-              Routes.navigateTo(context, Routes.detail,
-                  params: {"detail": jsonEncode(b)});
-            },
-            child: Container(
-              height: rowH,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: <Widget>[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(AppDimens.coverRadius),
-                    child: PicWidget(
-                      item.coverUrl,
-                      width: picW,
-                      height: picH,
-                    ),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            item.name,
-                            style: const TextStyle(
-                                fontSize: 16.0,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary),
-                            maxLines: 1,
-                          ),
-                          Text(
-                            item.author,
-                            style: const TextStyle(
-                              fontSize: 12.0,
-                              color: AppColors.textSecondary,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: p.ink,
+                              ),
                             ),
-                            maxLines: 1,
-                          ),
-                          Text(
-                            item.description.isEmpty ? "暂无简介" : item.description,
-                            style: const TextStyle(
-                              fontSize: 12.0,
-                              color: AppColors.textSecondary,
+                            const SizedBox(height: 3),
+                            Text(
+                              [item.author, item.category]
+                                  .where((value) => value.trim().isNotEmpty)
+                                  .join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: p.inkSecondary,
+                              ),
                             ),
-                            maxLines: 2,
-                          ),
-                          Row(
-                            children: [
-                              if (item.sourceName.isNotEmpty)
-                                Container(
-                                  margin: const EdgeInsets.only(right: 6),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.accentSoftOf(context),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    item.sourceName,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: AppColors.accentOf(context),
-                                    ),
-                                  ),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  item.latestChapter,
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      color: AppColors.textTertiary),
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
+                            const SizedBox(height: 4),
+                            Text(
+                              item.description.isEmpty
+                                  ? '暂无简介'
+                                  : item.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.4,
+                                color: p.inkTertiary,
+                              ),
+                            ),
+                            if (item.latestChapter.isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                '最新：${item.latestChapter}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: p.inkTertiary,
                                 ),
                               ),
                             ],
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
+}
 
-  Widget suggestionWidget(SearchModel model) {
-    return SingleChildScrollView(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        child: Column(
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                const Text(
-                  '搜索历史',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const ImageIcon(
-                    AssetImage("images/clear.png"),
-                    size: 18,
+class _SearchHeader extends StatelessWidget {
+  const _SearchHeader({
+    required this.palette,
+    required this.controller,
+    required this.onChanged,
+    required this.onSubmitted,
+    required this.onClear,
+    required this.onCancel,
+  });
+
+  final AppPalette palette;
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+  final VoidCallback onClear;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      color: p.sheet,
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.only(left: 12),
+              decoration: BoxDecoration(
+                color: p.fill,
+                borderRadius: BorderRadius.circular(17),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    CupertinoIcons.search,
+                    size: 16,
+                    color: p.inkTertiary,
                   ),
-                  onPressed: () {
-                    model.clearHistory();
-                  },
-                )
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: TextField(
+                      controller: controller,
+                      onSubmitted: onSubmitted,
+                      onChanged: onChanged,
+                      textInputAction: TextInputAction.search,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.2,
+                        color: p.ink,
+                      ),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 8),
+                        hintText: '请输入您想搜索的任何内容',
+                        hintStyle: TextStyle(
+                          fontSize: 13,
+                          color: p.inkTertiary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (controller.text.isNotEmpty)
+                    GestureDetector(
+                      onTap: onClear,
+                      child: SizedBox(
+                        width: 30,
+                        height: 34,
+                        child: Icon(
+                          CupertinoIcons.clear_circled_solid,
+                          size: 16,
+                          color: p.inkTertiary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-            Wrap(
-              spacing: 10,
-              children: model.getHistory(),
+          ),
+          Pressable(
+            onTap: onCancel,
+            haptic: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Text(
+                '取消',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: p.inkSecondary,
+                ),
+              ),
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _KeywordChip extends StatelessWidget {
+  const _KeywordChip({
+    required this.text,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String text;
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: palette.fill,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 12,
+            color: palette.inkSecondary,
+          ),
         ),
       ),
     );

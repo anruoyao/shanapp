@@ -6,9 +6,7 @@ import 'package:sqflite/sqflite.dart';
 
 /// Single SQLite database for 爱看书.
 ///
-/// Holds shelf (`books`), chapter cache (`chapters`), and book sources
-/// (`sources`). No forward migration from legacy multi-file DBs — those are
-/// deleted on boot (see [wipeLegacyDatabases]).
+/// Holds shelf (`books`) and chapter cache (`chapters`).
 class ReaderDatabase {
   ReaderDatabase._();
   static final ReaderDatabase instance = ReaderDatabase._();
@@ -43,7 +41,6 @@ class ReaderDatabase {
   Future<void> _onCreate(Database db, int version) async {
     await _createBooks(db);
     await _createChapters(db);
-    await _createSources(db);
   }
 
   /// No data migration — rebuild tables when schema version jumps.
@@ -106,29 +103,6 @@ CREATE TABLE chapters (
     );
     await db.execute(
       'CREATE INDEX idx_chapters_url ON chapters (url)',
-    );
-  }
-
-  Future<void> _createSources(Database db) async {
-    await db.execute('''
-CREATE TABLE sources (
-  book_source_url TEXT PRIMARY KEY NOT NULL,
-  book_source_name TEXT NOT NULL DEFAULT '',
-  book_source_group TEXT NOT NULL DEFAULT '',
-  book_source_type INTEGER NOT NULL DEFAULT 0,
-  enabled INTEGER NOT NULL DEFAULT 1,
-  custom_order INTEGER NOT NULL DEFAULT 0,
-  weight INTEGER NOT NULL DEFAULT 0,
-  search_url TEXT NOT NULL DEFAULT '',
-  explore_url TEXT NOT NULL DEFAULT '',
-  header TEXT NOT NULL DEFAULT '',
-  raw_json TEXT NOT NULL DEFAULT '',
-  last_update_time INTEGER NOT NULL DEFAULT 0,
-  respond_time INTEGER NOT NULL DEFAULT 0,
-  last_check_time INTEGER NOT NULL DEFAULT 0
-)''');
-    await db.execute(
-      'CREATE INDEX idx_sources_order ON sources (custom_order ASC)',
     );
   }
 

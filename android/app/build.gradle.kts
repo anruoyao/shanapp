@@ -1,10 +1,8 @@
 plugins {
     id("com.android.application")
-    // Built-in Kotlin (AGP 9+): do not apply kotlin-android / org.jetbrains.kotlin.android.
-    // The Flutter Gradle Plugin must be applied after the Android plugin.
+    // Flutter plugin dependencies use the legacy Kotlin path (gradle.properties).
+    id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
-    id("com.google.gms.google-services")
-    id("com.google.firebase.crashlytics")
 }
 
 import java.util.Properties
@@ -12,7 +10,13 @@ import java.io.FileInputStream
 
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
-val hasKeystore = keystorePropertiesFile.exists()
+// Configure your own Firebase project/signing explicitly for a production build.
+if (providers.gradleProperty("enableFirebase").orNull == "true") {
+    apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
+}
+val hasKeystore = keystorePropertiesFile.exists() &&
+    providers.gradleProperty("useReleaseSigning").orNull == "true"
 if (hasKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
@@ -29,7 +33,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.opensource.ikanshu"
+        applicationId = "com.shbook.top"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

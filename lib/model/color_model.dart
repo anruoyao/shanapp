@@ -60,6 +60,9 @@ class ColorModel with ChangeNotifier {
       _theme = dark
           ? FlexColorScheme.dark(scheme: scheme, fontFamily: family).toTheme
           : FlexColorScheme.light(scheme: scheme, fontFamily: family).toTheme;
+      _theme = _theme!.copyWith(
+        pageTransitionsTheme: appPageTransitionsTheme,
+      );
     }
     return _theme!;
   }

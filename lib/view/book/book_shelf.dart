@@ -40,12 +40,13 @@ class _BookShelfState extends ConsumerState<BookShelf> {
   Widget build(BuildContext context) {
     final shelfModel = ref.watch(shelfModelProvider);
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final p = AppPalette.of(context);
     final count = shelfModel.shelf.length;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: Scaffold(
-        backgroundColor: dark ? AppColors.scaffoldDark : AppColors.scaffold,
+        backgroundColor: p.canvas,
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -53,6 +54,7 @@ class _BookShelfState extends ConsumerState<BookShelf> {
               _ShelfHeader(
                 count: count,
                 coverMode: shelfModel.cover,
+                palette: p,
                 onSearch: () {
                   Routes.navigateTo(context, Routes.search, params: {
                     'type': 'book',
@@ -72,10 +74,11 @@ class _BookShelfState extends ConsumerState<BookShelf> {
   }
 }
 
-/// 顶栏：标题 + 数量 + 搜索 / 视图 / 整理
+/// 顶栏：标题 + 数量 + 视图 / 整理 + 搜索条。
 class _ShelfHeader extends StatelessWidget {
   final int count;
   final bool coverMode;
+  final AppPalette palette;
   final VoidCallback onSearch;
   final VoidCallback onToggleMode;
   final VoidCallback onManage;
@@ -83,6 +86,7 @@ class _ShelfHeader extends StatelessWidget {
   const _ShelfHeader({
     required this.count,
     required this.coverMode,
+    required this.palette,
     required this.onSearch,
     required this.onToggleMode,
     required this.onManage,
@@ -90,84 +94,78 @@ class _ShelfHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final onSurface = dark ? AppColors.textOnDark : AppColors.textPrimary;
-
+    final p = palette;
     return Container(
-      color: dark ? AppColors.surfaceDark : AppColors.surface,
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 10),
+      color: p.sheet,
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '书架',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: onSurface,
-                        height: 1.2,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      count == 0 ? '暂无藏书' : '共 $count 本',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
+              Text(
+                '书架',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: p.ink,
+                  height: 1.2,
                 ),
               ),
-              // _HeaderIcon(
-              //   icon: Icons.search,
-              //   tooltip: '搜索',
-              //   onTap: onSearch,
-              // ),
+              const SizedBox(width: 8),
+              Text(
+                count == 0 ? '暂无藏书' : '共 $count 本',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: p.inkTertiary,
+                ),
+              ),
+              const Spacer(),
               _HeaderIcon(
                 icon: coverMode
                     ? Icons.view_list_outlined
                     : Icons.grid_view_outlined,
                 tooltip: coverMode ? '列表模式' : '封面模式',
+                color: p.inkSecondary,
                 onTap: onToggleMode,
               ),
               _HeaderIcon(
                 icon: Icons.checklist_rtl,
                 tooltip: '书架整理',
+                color: p.inkSecondary,
                 onTap: onManage,
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          // 搜索入口条（微信读书感）
-          Material(
-            color: dark ? const Color(0xFF2A2A2A) : const Color(0xFFF2F2F2),
-            borderRadius: BorderRadius.circular(18),
-            child: InkWell(
-              onTap: onSearch,
-              borderRadius: BorderRadius.circular(18),
-              child: SizedBox(
-                height: AppDimens.searchBarHeight,
-                child: Row(
-                  children: const [
-                    SizedBox(width: 12),
-                    Icon(Icons.search, size: 18, color: AppColors.textTertiary),
-                    SizedBox(width: 6),
-                    Text(
-                      '搜索书架或全网书籍',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: AppColors.textTertiary,
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Material(
+              color: p.fill,
+              borderRadius: BorderRadius.circular(17),
+              child: InkWell(
+                onTap: onSearch,
+                borderRadius: BorderRadius.circular(17),
+                child: SizedBox(
+                  height: 34,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 12),
+                      Icon(
+                        Icons.search,
+                        size: 17,
+                        color: p.inkTertiary,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Text(
+                        '搜索书架或全网书籍',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: p.inkTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -181,25 +179,22 @@ class _ShelfHeader extends StatelessWidget {
 class _HeaderIcon extends StatelessWidget {
   final IconData icon;
   final String tooltip;
+  final Color color;
   final VoidCallback onTap;
 
   const _HeaderIcon({
     required this.icon,
     required this.tooltip,
+    required this.color,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return IconButton(
       tooltip: tooltip,
       onPressed: onTap,
-      icon: Icon(
-        icon,
-        size: 22,
-        color: dark ? AppColors.textOnDark : AppColors.textPrimary,
-      ),
+      icon: Icon(icon, size: 21, color: color),
     );
   }
 }

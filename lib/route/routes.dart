@@ -10,15 +10,13 @@ class Routes {
   static String root = '/'; // 根目录
   static String search = '/search';
   static String read = '/read';
+  static String chapters = '/chapters';
   static String login = '/login';
   static String register = '/register';
   static String modifyPassword = '/modifyPassword';
   static String detail = '/detail';
-  static String chapters = '/chapters';
-  static String fontSet = '/fontSet';
   static String sortShelf = '/sortShelf';
   static String update = '/update';
-  static String sources = '/sources';
   static String logs = '/logs';
 
   // 配置route
@@ -28,21 +26,19 @@ class Routes {
     router.define(root, handler: rootHandler);
     router.define(search, handler: searchHandler);
     router.define(read, handler: readHandler);
+    router.define(chapters, handler: chaptersHandler);
     router.define(login, handler: loginHandler);
     router.define(register, handler: registerHandler);
     router.define(modifyPassword, handler: modifyPasswordHandler);
     router.define(detail, handler: detailHandler);
-    router.define(chapters, handler: chaptersHandler);
-    router.define(fontSet, handler: fontSetHandler);
     router.define(sortShelf, handler: sortShelfHandler);
-    router.define(sources, handler: sourcesHandler);
     router.define(logs, handler: logsHandler);
   }
 
   // 对参数进行encode，解决参数中有特殊字符，影响fluro路由匹配
   static Future navigateTo(BuildContext context, String path,
       {Map<String, dynamic>? params,
-      TransitionType transition = TransitionType.fadeIn,
+      TransitionType transition = TransitionType.material,
       bool replace = false}) {
     String query = "";
 

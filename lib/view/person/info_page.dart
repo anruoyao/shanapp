@@ -29,18 +29,17 @@ class InfoState extends State<InfoPage> {
           children: <Widget>[
             Center(
               child: Text(
-                '本地书源模式',
+                '山海书盟',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
               ),
             ),
             SizedBox(height: 12),
             Text(
-              '本版本已切换为本地书源阅读：\n'
-              '1. 请在「书源管理」自行导入 Legado / 阅读书源 JSON\n'
-              '2. 应用不附带、不自动下载任何第三方书源\n'
-              '3. 账号为本地账号，仅保存在本机，不上传服务器\n'
-              '4. 阅读进度与书架缓存保存在本机\n\n'
-              '请勿导入或使用侵犯他人版权的书源。',
+              '本应用已接入山海书盟阅读平台：\n'
+              '1. 书城、搜索、分类与榜单内容均来自平台\n'
+              '2. 使用平台账号登录，书架与阅读数据保存在本机\n'
+              '3. 阅读进度与章节缓存保存在本机\n\n'
+              '请支持正版阅读，尊重作者版权。',
               textAlign: TextAlign.start,
               style: TextStyle(height: 1.5),
             ),

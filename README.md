@@ -1,4 +1,14 @@
-# 爱看书
+# 小说阅读·融合版
+
+保留爱看书的完整页面，核心阅读页已接入本地组件 `flutter_book_reader`。
+
+**项目介绍与平台对接：[开发交接指南](doc/项目介绍与平台对接开发指南.md)**。
+
+**融合与构建记录：[INTEGRATION.md](INTEGRATION.md)**。独立 Android 包名为 `com.example.novel_platform`；默认关闭上游统计及更新源。以下保留原项目介绍，涉及旧阅读器和原包名的内容请以融合说明为准。
+
+---
+
+# 爱看书（原项目说明）
 
 [English](README_EN.md) · 中文
 

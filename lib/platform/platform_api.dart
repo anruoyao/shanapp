@@ -1,0 +1,253 @@
+import 'package:book/common/app_log.dart';
+import 'package:book/platform/platform_config.dart';
+import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_session.dart';
+import 'package:dio/dio.dart';
+
+/// 平台接口业务错误（`code != 0`）或网络错误。
+class PlatformApiException implements Exception {
+  PlatformApiException(this.code, this.message, [this.data]);
+
+  final int code;
+  final String message;
+  final Object? data;
+
+  bool get unauthorized => code == 401;
+
+  @override
+  String toString() => message.isEmpty ? '请求失败（$code）' : message;
+}
+
+/// 小说平台 App API 客户端。
+///
+/// 统一返回 `{code, msg, data}`，`code == 0` 表示成功；
+/// 登录后自动携带 `Authorization: Bearer <token>`。
+class PlatformApi {
+  PlatformApi({Dio? dio}) : _dio = dio ?? _buildDio();
+
+  static final PlatformApi instance = PlatformApi();
+
+  final Dio _dio;
+
+  static Dio _buildDio() => Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 20),
+      responseType: ResponseType.json,
+    ),
+  );
+
+  // ---- 书城 / 内容 ----------------------------------------------------------
+
+  Future<PlatformHome> home({String channel = 'boy'}) async =>
+      PlatformHome.fromJson(
+        platformMap(await _get('home', {'channel': channel})),
+      );
+
+  Future<List<PlatformCategory>> categories() async {
+    final data = platformMap(await _get('categories'));
+    return [
+      for (final item in platformMapList(data['list']))
+        PlatformCategory.fromJson(item),
+    ];
+  }
+
+  Future<PlatformBookPage> books({
+    int categoryId = 0,
+    String sort = 'update',
+    String state = 'all',
+    int page = 1,
+  }) async => PlatformBookPage.fromJson(
+    platformMap(
+      await _get('books', {
+        'category_id': categoryId,
+        'sort': sort,
+        'state': state,
+        'page': page,
+      }),
+    ),
+  );
+
+  Future<List<PlatformBook>> rank({
+    String type = 'sale',
+    String period = 'week',
+    String channel = '',
+    int categoryId = 0,
+  }) async {
+    final data = platformMap(
+      await _get('rank', {
+        'type': type,
+        'period': period,
+        if (channel.isNotEmpty) 'channel': channel,
+        'category_id': categoryId,
+      }),
+    );
+    return [
+      for (final item in platformMapList(data['list']))
+        PlatformBook.fromJson(item),
+    ];
+  }
+
+  Future<PlatformBookPage> search(String keyword, {int page = 1}) async =>
+      PlatformBookPage.fromJson(
+        platformMap(await _get('search', {'q': keyword, 'page': page})),
+      );
+
+  Future<PlatformBookDetail> book(int bookId) async =>
+      PlatformBookDetail.fromJson(
+        platformMap(await _get('book', {'id': bookId})),
+      );
+
+  Future<PlatformCatalogPage> catalog(
+    int bookId, {
+    int page = 1,
+    int pageSize = 200,
+  }) async => PlatformCatalogPage.fromJson(
+    platformMap(
+      await _get('catalog', {
+        'id': bookId,
+        'page': page,
+        'page_size': pageSize,
+      }),
+    ),
+  );
+
+  /// 拉取完整目录（按接口上限 500 条/页逐页合并）。
+  Future<List<PlatformChapter>> allChapters(int bookId) async {
+    final first = await catalog(bookId, page: 1, pageSize: 500);
+    final chapters = <PlatformChapter>[...first.list];
+    for (var page = 2; page <= first.pages; page++) {
+      final next = await catalog(bookId, page: page, pageSize: 500);
+      if (next.list.isEmpty) break;
+      chapters.addAll(next.list);
+    }
+    return chapters;
+  }
+
+  Future<PlatformChapterContent> chapter(int chapterId) async =>
+      PlatformChapterContent.fromJson(
+        platformMap(await _get('chapter', {'id': chapterId})),
+      );
+
+  /// 检查后台发布的最新 App 版本，无发布记录时返回 null。
+  Future<PlatformAppVersion?> appVersion({required int versionCode}) async {
+    final data = platformMap(
+      await _get('app/version', {'version_code': versionCode}),
+    );
+    final latest = data['latest'];
+    if (latest is! Map) return null;
+    return PlatformAppVersion.fromJson(platformMap(latest));
+  }
+
+  // ---- 账号 -----------------------------------------------------------------
+
+  Future<PlatformAuthResult> login({
+    required String account,
+    required String password,
+  }) async => _authResult(
+    await _post('auth/login', {
+      'username': account,
+      'password': password,
+      'device': PlatformConfig.device,
+    }),
+  );
+
+  Future<PlatformAuthResult> register({
+    required String account,
+    required String nickname,
+    required String password,
+    String confirmPassword = '',
+  }) async => _authResult(
+    await _post('auth/register', {
+      'username': account,
+      'nickname': nickname,
+      'password': password,
+      if (confirmPassword.isNotEmpty) 'rpassword': confirmPassword,
+      'device': PlatformConfig.device,
+    }),
+  );
+
+  Future<void> logout() async {
+    if (PlatformSession.token.isEmpty) return;
+    try {
+      await _post('auth/logout', const {});
+    } on Object {
+      // 退出登录以本地清理为准，网络失败不阻塞用户操作。
+    }
+  }
+
+  PlatformAuthResult _authResult(Object? data) {
+    final map = platformMap(data);
+    return PlatformAuthResult(
+      user: map.isEmpty ? null : PlatformUser.fromJson(map),
+      token: platformStr(map['token']),
+      needVerify: platformBool(map['need_verify']),
+    );
+  }
+
+  // ---- 请求核心 -------------------------------------------------------------
+
+  Future<Object?> _get(String route, [Map<String, dynamic>? query]) =>
+      _send(route, query: query);
+
+  Future<Object?> _post(String route, Map<String, dynamic> body) =>
+      _send(route, body: body, post: true);
+
+  Future<Object?> _send(
+    String route, {
+    Map<String, dynamic>? query,
+    Map<String, dynamic>? body,
+    bool post = false,
+  }) async {
+    final token = PlatformSession.token;
+    try {
+      final response = await _dio.request<Object?>(
+        PlatformConfig.apiBase,
+        data: body,
+        queryParameters: {'r': route, ...?query},
+        options: Options(
+          method: post ? 'POST' : 'GET',
+          headers: token.isEmpty ? null : {'Authorization': 'Bearer $token'},
+        ),
+      );
+      final payload = response.data;
+      if (payload is! Map) {
+        throw PlatformApiException(-1, '接口返回格式异常');
+      }
+      final map = Map<String, dynamic>.from(payload);
+      final code = platformInt(map['code']);
+      final message = platformStr(map['msg']);
+      if (code != 0) {
+        throw PlatformApiException(
+          code,
+          message.isEmpty ? '请求失败（$code）' : message,
+          map['data'],
+        );
+      }
+      return map['data'];
+    } on DioException catch (error) {
+      AppLog.w('Platform', '${error.type.name} $route', error: error.message);
+      throw PlatformApiException(-1, _dioErrorMessage(error));
+    }
+  }
+
+  String _dioErrorMessage(DioException error) {
+    switch (error.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.transformTimeout:
+        return '网络连接超时，请稍后重试';
+      case DioExceptionType.connectionError:
+        return '无法连接服务器，请检查网络';
+      case DioExceptionType.badResponse:
+        return '服务器响应异常（${error.response?.statusCode ?? 0}）';
+      case DioExceptionType.cancel:
+        return '请求已取消';
+      case DioExceptionType.badCertificate:
+        return '服务器证书校验失败';
+      case DioExceptionType.unknown:
+        return '网络请求失败';
+    }
+  }
+}

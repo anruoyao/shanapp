@@ -1,10 +1,6 @@
-import 'dart:convert';
-
 import 'package:book/data/db/reader_database.dart';
 import 'package:book/entity/chapter_node.dart';
 import 'package:book/entity/chapter_toc_entry.dart';
-import 'package:book/entity/text_page.dart';
-import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// TOC, chapter body, and page-layout cache.
@@ -433,36 +429,4 @@ class ChapterRepository {
     await batch.commit(noResult: true);
     return toClear.length;
   }
-
-  static Future<List<TextPage>?> decodePagesJson(String? json) async {
-    if (json == null || json.isEmpty) return null;
-    if (json.length < 32 * 1024) {
-      return _decodePagesIsolate(json);
-    }
-    return compute(_decodePagesIsolate, json);
-  }
-
-  static Future<String> encodePagesJson(List<TextPage> pages) async {
-    final maps = pages.map((e) => e.toJson()).toList(growable: false);
-    if (maps.length < 8) {
-      return _encodePagesIsolate(maps);
-    }
-    return compute(_encodePagesIsolate, maps);
-  }
-}
-
-List<TextPage>? _decodePagesIsolate(String json) {
-  try {
-    final decoded = jsonDecode(json);
-    if (decoded is! List || decoded.isEmpty) return null;
-    return decoded
-        .map((e) => TextPage.fromJson(Map<String, dynamic>.from(e as Map)))
-        .toList();
-  } catch (_) {
-    return null;
-  }
-}
-
-String _encodePagesIsolate(List<Map<String, dynamic>> maps) {
-  return jsonEncode(maps);
 }

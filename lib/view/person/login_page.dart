@@ -1,8 +1,9 @@
-import 'package:book/common/screen.dart';
-import 'package:book/common/local_account.dart';
+import 'package:book/common/app_colors.dart';
+import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
-import 'package:book/widgets/text_two.dart';
+import 'package:book/widgets/pressable.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,123 +18,185 @@ class Login extends ConsumerStatefulWidget {
 class _LoginState extends ConsumerState<Login> {
   String username = '';
   String pwd = "";
+  bool busy = false;
 
   Future<void> login(BuildContext context) async {
     FocusScope.of(context).requestFocus(FocusNode());
-    final err = LocalAccount.login(name: username, password: pwd);
-    if (err != null) {
-      BotToast.showText(text: err);
+    if (busy) return;
+    final account = username.trim();
+    if (account.isEmpty || pwd.isEmpty) {
+      BotToast.showText(text: '请输入账号和密码');
       return;
     }
-    BotToast.showText(text: '登录成功（本地账号）');
-    var s = ref.read(shelfModelProvider);
-    s.refreshShelf();
-    Navigator.of(context).popUntil(ModalRoute.withName('/'));
+    setState(() => busy = true);
+    try {
+      final result = await PlatformApi.instance.login(
+        account: account,
+        password: pwd,
+      );
+      final user = result.user;
+      if (!result.success || user == null) {
+        BotToast.showText(text: '登录失败，请稍后重试');
+        return;
+      }
+      await PlatformSession.save(token: result.token, user: user);
+      BotToast.showText(text: '登录成功');
+      await ref.read(shelfModelProvider).refreshShelf();
+      if (!context.mounted) return;
+      Navigator.of(context).popUntil(ModalRoute.withName('/'));
+    } on PlatformApiException catch (e) {
+      BotToast.showText(text: e.message);
+    } catch (e) {
+      BotToast.showText(text: '登录失败：$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     return Scaffold(
-        resizeToAvoidBottomInset: false,
-        appBar: AppBar(
-          title: Text("登录"),
-          centerTitle: true,
-        ),
-        body: SingleChildScrollView(
-          child: Container(
-            padding: EdgeInsets.symmetric(horizontal: 20),
+      backgroundColor: p.canvas,
+      appBar: AppBar(
+        backgroundColor: p.sheet,
+        title: const Text("登录"),
+        centerTitle: true,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 28, 16, 24),
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Image.asset(
+                'images/logo_shsm.png',
+                width: 300,
+                fit: BoxFit.contain,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '网文自留地，作家避风港',
+                style: TextStyle(fontSize: 11, color: p.inkTertiary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 28),
+          Container(
+            color: p.sheet,
+            padding: const EdgeInsets.all(16),
             child: Column(
-              children: <Widget>[
-                SizedBox(
-                  height: Screen.topSafeHeight + 5,
+              children: [
+                _field(
+                  p,
+                  hint: '账号 / 邮箱 / 手机号',
+                  icon: Icons.person_outline,
+                  onChanged: (value) => username = value,
                 ),
-                CircleAvatar(
-                  radius: 60,
-                  backgroundImage: const AssetImage("images/login.jpg"),
-                  backgroundColor: Colors.white,
+                const SizedBox(height: 10),
+                _field(
+                  p,
+                  hint: '密码',
+                  icon: Icons.lock_outline,
+                  obscure: true,
+                  onChanged: (value) => pwd = value,
                 ),
-                SizedBox(height: 10),
-                Center(child: Text('爱看书')),
-                SizedBox(height: 6),
-                Text(
-                  '本地账号 · 无需服务器',
-                  style: TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-                SizedBox(height: 10),
-                TextFormField(
-                  autofocus: false,
-                  decoration: InputDecoration(
-                      hintText: '账号',
-                      contentPadding:
-                          EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                      prefixIcon: Icon(Icons.person)),
-                  onChanged: (String value) {
-                    username = value;
-                  },
-                ),
-                SizedBox(height: 15),
-                TextFormField(
-                  autofocus: false,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    prefixIcon: Icon(Icons.lock),
-                    hintText: '密码',
-                    contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                  ),
-                  onChanged: (String value) {
-                    pwd = value;
-                  },
-                ),
-                SizedBox(height: 30),
-                GestureDetector(
-                  child: Container(
-                    width: 320.0,
-                    height: 44.0,
-                    alignment: FractionalOffset.center,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).primaryColor,
-                      borderRadius:
-                          BorderRadius.all(const Radius.circular(22.0)),
-                    ),
-                    child: Text(
-                      "登 陆",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 20.0,
-                        fontWeight: FontWeight.w300,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                  ),
+                const SizedBox(height: 18),
+                Pressable(
+                  scale: 0.98,
+                  haptic: false,
                   onTap: () => login(context),
-                ),
-                SizedBox(height: 20),
-                TextTwo(
-                  "账号仅保存在本机",
-                  fontSize: 12,
-                ),
-                SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: <Widget>[
-                    TextButton(
-                      child: Text('忘记密码'),
-                      onPressed: () {
-                        Routes.navigateTo(context, Routes.modifyPassword);
-                      },
+                  child: Container(
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: p.cta,
+                      borderRadius: BorderRadius.circular(22),
                     ),
-                    SizedBox(width: 30),
-                    TextButton(
-                      child: Text('注册'),
-                      onPressed: () {
-                        Routes.navigateTo(context, Routes.register);
-                      },
-                    ),
-                  ],
+                    child: busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            '登 录',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white,
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '登录后可使用书架同步与阅读权益',
+                  style: TextStyle(fontSize: 11, color: p.inkTertiary),
                 ),
               ],
             ),
           ),
-        ));
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              TextButton(
+                onPressed: () {
+                  Routes.navigateTo(context, Routes.modifyPassword);
+                },
+                child: const Text('忘记密码'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Routes.navigateTo(context, Routes.register);
+                },
+                child: const Text('注册新账号'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _field(
+    AppPalette p, {
+    required String hint,
+    required IconData icon,
+    bool obscure = false,
+    required ValueChanged<String> onChanged,
+  }) {
+    return TextFormField(
+      autofocus: false,
+      obscureText: obscure,
+      onChanged: onChanged,
+      style: TextStyle(fontSize: 14, color: p.ink),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 13, color: p.inkTertiary),
+        prefixIcon: Icon(icon, size: 18, color: p.inkTertiary),
+        prefixIconConstraints: const BoxConstraints(minWidth: 42),
+        filled: true,
+        fillColor: p.fill,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: p.accent.withValues(alpha: 0.5)),
+        ),
+      ),
+    );
   }
 }

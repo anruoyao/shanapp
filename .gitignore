@@ -28,7 +28,7 @@
 .packages
 .pub-cache/
 .pub/
-/build/
+**/build/
 pubspec.lock
 
 # Web related
@@ -41,6 +41,10 @@ lib/generated_plugin_registrant.dart
 # Rust
 native/target/
 
-# Android local build output
+# Android local build output and private signing configuration
 android/build/
+android/.kotlin/
+android/key.properties
+android/**/*.jks
+android/**/*.keystore
 

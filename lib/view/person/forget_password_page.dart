@@ -1,99 +1,51 @@
-import 'package:book/common/local_account.dart';
-import 'package:bot_toast/bot_toast.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-class ForgetPass extends StatefulWidget {
+/// 平台暂未提供 App 端找回密码接口，引导用户到官网处理。
+class ForgetPass extends StatelessWidget {
   const ForgetPass({super.key});
 
-  @override
-  State<StatefulWidget> createState() {
-    return _ForgetPassState();
-  }
-}
-
-class _ForgetPassState extends State<ForgetPass> {
-  String name = '';
-  String email = '';
-  String password = '';
-  String repassword = '';
-
-  void _submit() {
-    FocusScope.of(context).requestFocus(FocusNode());
-    if (password != repassword) {
-      BotToast.showText(text: '两次密码不一致');
-      return;
-    }
-    final err = LocalAccount.resetPassword(
-      name: name,
-      email: email,
-      newPassword: password,
+  Future<void> _openSite(BuildContext context) async {
+    final ok = await launchUrl(
+      Uri.parse('https://shbook.top'),
+      mode: LaunchMode.externalApplication,
     );
-    if (err != null) {
-      BotToast.showText(text: err);
-      return;
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法打开浏览器，请手动访问 shbook.top')),
+      );
     }
-    BotToast.showText(text: '密码已重置，请登录');
-    Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text("重置密码"),
+        title: Text("找回密码"),
         centerTitle: true,
       ),
       body: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 20),
+        padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 24),
         child: Column(
           children: <Widget>[
-            Text(
-              '通过注册时填写的邮箱在本机重置密码',
+            Icon(Icons.lock_reset, size: 64, color: Colors.grey),
+            const SizedBox(height: 20),
+            const Text(
+              '请前往${PlatformConfig.sourceName}官网登录页找回密码',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'App 端暂未开放密码重置；如官网无法找回，请联系平台客服处理。',
+              textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
-            SizedBox(height: 12),
-            TextFormField(
-              autofocus: false,
-              decoration: InputDecoration(
-                  hintText: '账号',
-                  contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                  prefixIcon: Icon(Icons.person)),
-              onChanged: (v) => name = v,
-            ),
-            SizedBox(height: 8.0),
-            TextFormField(
-              keyboardType: TextInputType.emailAddress,
-              autofocus: false,
-              decoration: InputDecoration(
-                  hintText: '注册邮箱',
-                  contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                  prefixIcon: Icon(Icons.email)),
-              onChanged: (v) => email = v,
-            ),
-            SizedBox(height: 8.0),
-            TextFormField(
-              obscureText: true,
-              autofocus: false,
-              decoration: InputDecoration(
-                  hintText: '新密码',
-                  contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                  prefixIcon: Icon(Icons.lock)),
-              onChanged: (v) => password = v,
-            ),
-            SizedBox(height: 8.0),
-            TextFormField(
-              obscureText: true,
-              autofocus: false,
-              decoration: InputDecoration(
-                  hintText: '重复新密码',
-                  contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                  prefixIcon: Icon(Icons.repeat)),
-              onChanged: (v) => repassword = v,
-            ),
-            SizedBox(height: 24),
+            const SizedBox(height: 28),
             ElevatedButton(
-              onPressed: _submit,
-              child: Text('重置密码'),
+              onPressed: () => _openSite(context),
+              child: const Text('打开官网'),
             ),
           ],
         ),

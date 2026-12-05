@@ -50,6 +50,8 @@ class FirebaseBootstrap {
   /// Call once after [WidgetsFlutterBinding.ensureInitialized].
   static Future<void> init() async {
     if (_ready) return;
+    // A combined development build must not report to the upstream author's app.
+    if (!const bool.fromEnvironment('ENABLE_FIREBASE')) return;
     try {
       await Firebase.initializeApp();
       _analytics = FirebaseAnalytics.instance;

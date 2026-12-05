@@ -1,123 +1,212 @@
-import 'package:book/common/local_account.dart';
+import 'package:book/common/app_colors.dart';
+import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/route/routes.dart';
+import 'package:book/store/providers.dart';
+import 'package:book/widgets/pressable.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class Register extends StatefulWidget {
+class Register extends ConsumerStatefulWidget {
   const Register({super.key});
 
   @override
-  State<StatefulWidget> createState() {
+  ConsumerState<Register> createState() {
     return _RegisterState();
   }
 }
 
-class _RegisterState extends State<Register> {
+class _RegisterState extends ConsumerState<Register> {
   String name = '';
+  String nickname = '';
   String pwd = '';
-  String email = '';
   String repassword = '';
+  bool busy = false;
 
-  String? checkEmail(String v) {
-    if (v.isEmpty) return null;
-    return v.contains('@') ? null : '邮箱格式不正确';
-  }
-
-  void _submit() {
+  Future<void> _submit() async {
     FocusScope.of(context).requestFocus(FocusNode());
+    if (busy) return;
+    final account = name.trim();
+    final nick = nickname.trim().isEmpty ? account : nickname.trim();
+    if (account.isEmpty || pwd.isEmpty) {
+      BotToast.showText(text: '账号和密码不能为空');
+      return;
+    }
     if (pwd != repassword) {
       BotToast.showText(text: '两次密码不一致');
       return;
     }
-    final err =
-        LocalAccount.register(name: name, password: pwd, email: email);
-    if (err != null) {
-      BotToast.showText(text: err);
-      return;
+    setState(() => busy = true);
+    try {
+      final result = await PlatformApi.instance.register(
+        account: account,
+        nickname: nick,
+        password: pwd,
+        confirmPassword: repassword,
+      );
+      final user = result.user;
+      if (result.success && user != null) {
+        await PlatformSession.save(token: result.token, user: user);
+        BotToast.showText(text: '注册成功');
+        await ref.read(shelfModelProvider).refreshShelf();
+        if (!mounted) return;
+        Navigator.of(context).popUntil(ModalRoute.withName('/'));
+        return;
+      }
+      BotToast.showText(text: '注册成功，请等待管理员审核后登录');
+      if (!mounted) return;
+      Routes.navigateTo(context, Routes.login, replace: true);
+    } on PlatformApiException catch (e) {
+      BotToast.showText(text: e.message);
+    } catch (e) {
+      BotToast.showText(text: '注册失败：$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
-    // auto login
-    LocalAccount.login(name: name, password: pwd);
-    BotToast.showText(text: '注册成功');
-    Navigator.of(context).popUntil(ModalRoute.withName('/'));
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     return Scaffold(
+      backgroundColor: p.canvas,
       appBar: AppBar(
-        title: Text("注册"),
+        backgroundColor: p.sheet,
+        title: const Text("注册"),
         centerTitle: true,
       ),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 20),
-        child: Center(
-          child: Column(
-            children: <Widget>[
-              Text(
-                '本地注册，数据仅保存在本机',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              SizedBox(height: 12),
-              TextFormField(
-                keyboardType: TextInputType.text,
-                autofocus: false,
-                decoration: InputDecoration(
-                    hintText: '账号',
-                    contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                    prefixIcon: Icon(Icons.person)),
-                onChanged: (String value) {
-                  name = value;
-                },
-              ),
-              SizedBox(height: 8.0),
-              TextFormField(
-                autofocus: false,
-                obscureText: true,
-                decoration: InputDecoration(
-                    hintText: '密码',
-                    contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                    prefixIcon: Icon(Icons.lock)),
-                onChanged: (String value) {
-                  pwd = value;
-                },
-              ),
-              SizedBox(height: 8.0),
-              TextFormField(
-                autofocus: false,
-                obscureText: true,
-                decoration: InputDecoration(
-                    hintText: '重复密码',
-                    contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                    prefixIcon: Icon(Icons.repeat)),
-                onChanged: (String value) {
-                  repassword = value;
-                },
-              ),
-              SizedBox(height: 8.0),
-              TextFormField(
-                keyboardType: TextInputType.emailAddress,
-                autofocus: false,
-                decoration: InputDecoration(
-                    hintText: '邮箱（本地找回密码用，可选）',
-                    contentPadding: EdgeInsets.fromLTRB(20.0, 10.0, 20.0, 10.0),
-                    prefixIcon: Icon(Icons.email)),
-                onChanged: (String value) {
-                  email = value;
-                },
-              ),
-              SizedBox(height: 24),
-              ElevatedButton(
-                onPressed: _submit,
-                child: Text('注册'),
-              ),
-              TextButton(
-                onPressed: () {
-                  Routes.navigateTo(context, Routes.login, replace: true);
-                },
-                child: Text('已有账号？去登录'),
-              ),
-            ],
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+        children: [
+          Text(
+            '注册山海书盟账号',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: p.ink,
+            ),
           ),
+          const SizedBox(height: 4),
+          Text(
+            '网文自留地，作家避风港',
+            style: TextStyle(fontSize: 11, color: p.inkTertiary),
+          ),
+          const SizedBox(height: 20),
+          Container(
+            color: p.sheet,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                _field(
+                  p,
+                  hint: '账号 / 邮箱 / 手机号',
+                  icon: Icons.person_outline,
+                  onChanged: (value) => name = value,
+                ),
+                const SizedBox(height: 10),
+                _field(
+                  p,
+                  hint: '昵称',
+                  icon: Icons.badge_outlined,
+                  onChanged: (value) => nickname = value,
+                ),
+                const SizedBox(height: 10),
+                _field(
+                  p,
+                  hint: '密码',
+                  icon: Icons.lock_outline,
+                  obscure: true,
+                  onChanged: (value) => pwd = value,
+                ),
+                const SizedBox(height: 10),
+                _field(
+                  p,
+                  hint: '重复密码',
+                  icon: Icons.lock_reset_outlined,
+                  obscure: true,
+                  onChanged: (value) => repassword = value,
+                ),
+                const SizedBox(height: 18),
+                Pressable(
+                  scale: 0.98,
+                  haptic: false,
+                  onTap: busy ? null : _submit,
+                  child: Container(
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: p.cta,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            '注册',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: TextButton(
+              onPressed: () {
+                Routes.navigateTo(context, Routes.login, replace: true);
+              },
+              child: const Text('已有账号？去登录'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _field(
+    AppPalette p, {
+    required String hint,
+    required IconData icon,
+    bool obscure = false,
+    required ValueChanged<String> onChanged,
+  }) {
+    return TextFormField(
+      autofocus: false,
+      obscureText: obscure,
+      onChanged: onChanged,
+      style: TextStyle(fontSize: 14, color: p.ink),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 13, color: p.inkTertiary),
+        prefixIcon: Icon(icon, size: 18, color: p.inkTertiary),
+        prefixIconConstraints: const BoxConstraints(minWidth: 42),
+        filled: true,
+        fillColor: p.fill,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: p.accent.withValues(alpha: 0.5)),
         ),
       ),
     );

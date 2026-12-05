@@ -67,6 +67,7 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
   }
 
   Widget _emptyShelf() {
+    final p = AppPalette.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -77,32 +78,32 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
               width: 72,
               height: 72,
               decoration: BoxDecoration(
-                color: AppColors.brandSoft,
+                color: p.fill,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.menu_book_outlined,
-                size: 36,
-                color: AppColors.brand,
+                size: 34,
+                color: p.inkTertiary,
               ),
             ),
             const SizedBox(height: 16),
             Text(
               '书架空空如也',
               style: TextStyle(
-                color: _primary,
+                color: p.ink,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
-              '去发现页或搜索添加喜欢的书吧',
+            Text(
+              '去书城或搜索添加喜欢的书吧',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+              style: TextStyle(color: p.inkSecondary, fontSize: 13),
             ),
             const SizedBox(height: 20),
-            FilledButton.tonal(
+            FilledButton(
               onPressed: () {
                 Routes.navigateTo(context, Routes.search, params: {
                   'type': 'book',
@@ -110,13 +111,13 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
                 });
               },
               style: FilledButton.styleFrom(
-                foregroundColor: AppColors.brand,
-                backgroundColor: AppColors.brandSoft,
+                foregroundColor: p.onCta,
+                backgroundColor: p.cta,
                 elevation: 0,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(22),
                 ),
               ),
               child: const Text('去搜索'),

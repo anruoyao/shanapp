@@ -4,15 +4,13 @@ import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/view/book/book_detail.dart';
 import 'package:book/view/book/book_shelf.dart';
-import 'package:book/view/book/chapter_view.dart';
+import 'package:book/view/book/chapter_list_page.dart';
 import 'package:book/view/book/read_book.dart';
 import 'package:book/view/book/search_page.dart';
 import 'package:book/view/book/sort_shelf.dart';
 import 'package:book/view/person/forget_password_page.dart';
 import 'package:book/view/person/login_page.dart';
 import 'package:book/view/person/register_page.dart';
-import 'package:book/view/person/source_manage_page.dart';
-import 'package:book/view/system/font_set_page.dart';
 import 'package:book/view/system/log_viewer_page.dart';
 import 'package:fluro/fluro.dart';
 import 'package:flutter/material.dart';
@@ -44,10 +42,6 @@ var modifyPasswordHandler =
     Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
   return ForgetPass();
 });
-var fontSetHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return FontSet();
-});
 
 var sortShelfHandler =
     Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
@@ -70,24 +64,23 @@ var sortShelfHandler =
 var readHandler =
     Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
   Book bookInfo = Book.fromJson(convert.jsonDecode(params['read']![0]));
-  return ReadBook(bookInfo);
+  final raw = params['index'];
+  final index = (raw == null || raw.isEmpty) ? null : int.tryParse(raw.first);
+  return ReadBook(bookInfo, chapterIndex: index);
 });
 var chaptersHandler =
     Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return ChapterView();
-});
+  BookInfo bookInfo =
+      BookInfo.fromJson(convert.jsonDecode(params['chapters']![0]));
 
+  return ChapterListPage(bookInfo);
+});
 var detailHandler =
     Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
   BookInfo bookInfo =
       BookInfo.fromJson(convert.jsonDecode(params['detail']![0]));
 
   return BookDetail(bookInfo);
-});
-
-var sourcesHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return SourceManagePage();
 });
 
 var logsHandler =

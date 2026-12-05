@@ -20,6 +20,7 @@ class PrefsKeys {
   static const bookPicWidth = 'book_pic_width';
   static const topSafeHeight = 'top_safe_height';
   static const shimmerNums = 'shimmer_nums';
-  static const sourceDisclaimerAgreed = 'source_disclaimer_agreed';
+  static const platformToken = 'platform_token';
+  static const platformUser = 'platform_user';
 }
 

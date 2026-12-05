@@ -1,134 +1,48 @@
-import 'package:book/entity/app_release.dart';
+import 'package:book/platform/platform_models.dart';
 import 'package:book/service/app_update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('AppRelease Model', () {
-    test('fromJson parses release fields and selects arm64 APK asset', () {
-      final json = {
-        'tag_name': 'v1.2.3+45',
-        'name': '爱看书 1.2.3 正式版',
-        'body': '1. 新增功能\n2. 修复已知问题',
-        'html_url': 'https://github.com/leetomlee123/book/releases/tag/v1.2.3+45',
-        'published_at': '2026-08-31T08:00:00Z',
-        'prerelease': false,
-        'assets': [
-          {
-            'name': 'aikanshu-1.2.3+45-all.apk',
-            'browser_download_url':
-                'https://github.com/leetomlee123/book/releases/download/v1.2.3+45/aikanshu-1.2.3+45-all.apk',
-            'size': 25000000,
-          },
-          {
-            'name': 'aikanshu-1.2.3+45-arm64-v8a.apk',
-            'browser_download_url':
-                'https://github.com/leetomlee123/book/releases/download/v1.2.3+45/aikanshu-1.2.3+45-arm64-v8a.apk',
-            'size': 18000000,
-          },
-        ],
-      };
+  group('PlatformAppVersion', () {
+    test('fromJson parses backend version payload', () {
+      final version = PlatformAppVersion.fromJson(const {
+        'id': 8,
+        'version_name': '1.0.3',
+        'version_code': 3,
+        'download_url': 'https://sh.mariawk.cn/app/book.apk',
+        'changelog': '1. 新增版本更新功能\n2. 修复已知问题',
+        'force_update': true,
+        'publish_time': '2026-12-04 10:00:00',
+      });
 
-      final release = AppRelease.fromJson(json);
-
-      expect(release.tagName, 'v1.2.3+45');
-      expect(release.versionName, '1.2.3');
-      expect(release.buildNumber, 45);
-      expect(release.title, '爱看书 1.2.3 正式版');
-      expect(release.changelog, contains('1. 新增功能'));
-      expect(
-        release.downloadUrl,
-        'https://github.com/leetomlee123/book/releases/download/v1.2.3+45/aikanshu-1.2.3+45-arm64-v8a.apk',
-      );
-      expect(release.apkSize, 18000000);
-      expect(release.publishedAt?.year, 2026);
-    });
-
-    test('fromJson falls back to htmlUrl when assets list is empty', () {
-      final json = {
-        'tag_name': 'v2.0.0',
-        'html_url': 'https://github.com/leetomlee123/book/releases/tag/v2.0.0',
-        'assets': [],
-      };
-
-      final release = AppRelease.fromJson(json);
-      expect(release.downloadUrl,
-          'https://github.com/leetomlee123/book/releases/tag/v2.0.0');
+      expect(version.id, 8);
+      expect(version.versionName, '1.0.3');
+      expect(version.versionCode, 3);
+      expect(version.downloadUrl, 'https://sh.mariawk.cn/app/book.apk');
+      expect(version.changelog, contains('新增版本更新功能'));
+      expect(version.forceUpdate, isTrue);
+      expect(version.publishTime, '2026-12-04 10:00:00');
     });
   });
 
-  group('AppUpdateService.isNewerVersion', () {
-    test('standard major/minor/patch comparison', () {
+  group('AppUpdateService.hasNewVersion', () {
+    PlatformAppVersion version(int code) =>
+        PlatformAppVersion(versionName: '1.0.3', versionCode: code);
+
+    test('remote version code greater than local build number', () {
       expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0',
-          localBuildNumber: 1,
-          remoteTag: 'v1.0.1',
-        ),
+        AppUpdateService.hasNewVersion(localBuildNumber: 2, latest: version(3)),
         isTrue,
-      );
-
-      expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0',
-          localBuildNumber: 1,
-          remoteTag: 'v1.1.0',
-        ),
-        isTrue,
-      );
-
-      expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0',
-          localBuildNumber: 1,
-          remoteTag: 'v2.0.0',
-        ),
-        isTrue,
-      );
-
-      expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.2.0',
-          localBuildNumber: 1,
-          remoteTag: 'v1.1.9',
-        ),
-        isFalse,
-      );
-
-      expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0',
-          localBuildNumber: 1,
-          remoteTag: 'v1.0.0',
-        ),
-        isFalse,
       );
     });
 
-    test('build number comparison when version string is identical', () {
+    test('equal or older remote version code means no update', () {
       expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0',
-          localBuildNumber: 1,
-          remoteTag: 'v1.0.0+2',
-        ),
-        isTrue,
-      );
-
-      expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0',
-          localBuildNumber: 3,
-          remoteTag: 'v1.0.0+2',
-        ),
+        AppUpdateService.hasNewVersion(localBuildNumber: 3, latest: version(3)),
         isFalse,
       );
-
       expect(
-        AppUpdateService.isNewerVersion(
-          localVersion: '1.0.0+1',
-          localBuildNumber: 1,
-          remoteTag: 'v1.0.0+1',
-        ),
+        AppUpdateService.hasNewVersion(localBuildNumber: 4, latest: version(3)),
         isFalse,
       );
     });

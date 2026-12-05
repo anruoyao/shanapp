@@ -1,12 +1,10 @@
-import 'dart:convert';
-
 import 'package:book/common/pic_widget.dart';
 import 'package:book/common/app_colors.dart';
 import 'package:book/entity/search_item.dart';
 import 'package:book/model/explore_model.dart';
+import 'package:book/platform/platform_navigation.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
-import 'package:book/view/book/explore_source_picker_sheet.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,7 +68,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
             },
           ),
           IconButton(
-            tooltip: '刷新书源',
+            tooltip: '刷新',
             icon: const Icon(Icons.refresh),
             onPressed: () => model.reloadSources(),
           ),
@@ -79,7 +77,6 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ExploreSourceTrigger(model: model, dark: dark),
           if (model.kinds.length > 1) _KindBar(model: model, dark: dark),
           Divider(
             height: 1,
@@ -87,101 +84,6 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
           ),
           Expanded(child: _BookList(model: model, dark: dark)),
         ],
-      ),
-    );
-  }
-}
-
-/// Compact bar: current explore source + count; opens picker sheet.
-class _ExploreSourceTrigger extends StatelessWidget {
-  final ExploreModel model;
-  final bool dark;
-  const _ExploreSourceTrigger({required this.model, required this.dark});
-
-  @override
-  Widget build(BuildContext context) {
-    if (model.exploreSources.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final accent = AppColors.accentOf(context);
-    final accentSoft = AppColors.accentSoftOf(context);
-    final primary = dark ? AppColors.textOnDark : AppColors.textPrimary;
-    final secondary = AppColors.textSecondary;
-    final active = model.activeSource;
-    final name = (active?.bookSourceName.trim().isNotEmpty ?? false)
-        ? active!.bookSourceName
-        : (active?.bookSourceUrl ?? '选择书源');
-    final count = model.exploreSources.length;
-
-    return SizedBox(
-      height: 44,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Material(
-          color: accentSoft,
-          borderRadius: BorderRadius.circular(8),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () {
-              final sources = List.of(model.exploreSources);
-              ExploreSourcePickerSheet.show(
-                context,
-                sources: sources,
-                activeUrl: active?.bookSourceUrl,
-                onSelected: (s) => model.selectSource(s),
-              );
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: [
-                  Text(
-                    '书源',
-                    style: TextStyle(fontSize: 12, color: secondary),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: primary,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: dark
-                          ? const Color(0xFF2A2A2A)
-                          : const Color(0xFFFFFFFF),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: accent,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.keyboard_arrow_down,
-                    size: 20,
-                    color: secondary,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -275,14 +177,6 @@ class _BookList extends StatelessWidget {
               ),
             ),
           ),
-          if ((model.error ?? '').contains('书源'))
-            Center(
-              child: TextButton(
-                onPressed: () =>
-                    Routes.navigateTo(context, Routes.sources),
-                child: const Text('去书源管理'),
-              ),
-            ),
         ],
       );
     }
@@ -328,15 +222,7 @@ class _BookList extends StatelessWidget {
             primary: primary,
             secondary: secondary,
             tertiary: tertiary,
-            onTap: () async {
-              final b = await model.openDetail(item);
-              if (b == null || !context.mounted) return;
-              Routes.navigateTo(
-                context,
-                Routes.detail,
-                params: {'detail': jsonEncode(b)},
-              );
-            },
+            onTap: () => openSearchItemDetail(context, item.bookUrl),
           );
         },
       ),
