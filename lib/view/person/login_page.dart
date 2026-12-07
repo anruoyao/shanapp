@@ -36,14 +36,16 @@ class _LoginState extends ConsumerState<Login> {
         account: account,
         password: pwd,
       );
+      if (!mounted) return;
       final user = result.user;
       if (!result.success || user == null) {
         BotToast.showText(text: '登录失败，请稍后重试');
         return;
       }
+      final shelf = ref.read(shelfModelProvider);
       await PlatformSession.save(token: result.token, user: user);
       BotToast.showText(text: '登录成功');
-      await ref.read(shelfModelProvider).refreshShelf();
+      await shelf.refreshShelf();
       if (!context.mounted) return;
       if (widget.returnToCaller) {
         Navigator.of(context).pop(true);

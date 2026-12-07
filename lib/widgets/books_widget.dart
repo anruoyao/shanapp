@@ -22,24 +22,10 @@ class BooksWidget extends ConsumerStatefulWidget {
 
 class _BooksWidgetState extends ConsumerState<BooksWidget> {
   late ShelfModel _shelfModel;
-  late bool isShelf;
+  bool get isShelf => widget.type == '';
 
   final double aspectRatioList = 0.69;
   final double aspectRatioCover = AppDimens.coverAspect;
-
-  @override
-  void initState() {
-    super.initState();
-    isShelf = widget.type == '';
-    _shelfModel = ref.read(shelfModelProvider);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _shelfModel.context = context;
-      if (isShelf && _shelfModel.shelf.isEmpty) {
-        _shelfModel.initShelf();
-      }
-    });
-  }
 
   double get _coverWidth {
     final pad = AppDimens.pagePadding * 2;
@@ -51,17 +37,14 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
 
   bool get _dark => Theme.of(context).brightness == Brightness.dark;
 
-  Color get _primary =>
-      _dark ? AppColors.textOnDark : AppColors.textPrimary;
+  Color get _primary => _dark ? AppColors.textOnDark : AppColors.textPrimary;
 
   @override
   Widget build(BuildContext context) {
     _shelfModel = ref.watch(shelfModelProvider);
     if (_shelfModel.shelf.isEmpty) return _emptyShelf();
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimens.pagePadding,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: AppDimens.pagePadding),
       child: _shelfModel.cover ? coverModel() : listModel(),
     );
   }
@@ -77,10 +60,7 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
             Container(
               width: 72,
               height: 72,
-              decoration: BoxDecoration(
-                color: p.fill,
-                shape: BoxShape.circle,
-              ),
+              decoration: BoxDecoration(color: p.fill, shape: BoxShape.circle),
               child: Icon(
                 Icons.menu_book_outlined,
                 size: 34,
@@ -105,17 +85,20 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () {
-                Routes.navigateTo(context, Routes.search, params: {
-                  'type': 'book',
-                  'name': '',
-                });
+                Routes.navigateTo(
+                  context,
+                  Routes.search,
+                  params: {'type': 'book', 'name': ''},
+                );
               },
               style: FilledButton.styleFrom(
                 foregroundColor: p.onCta,
                 backgroundColor: p.cta,
                 elevation: 0,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 10,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(22),
                 ),
@@ -196,12 +179,7 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
 
   String _progressLabel(Book book) {
     final chapter = book.readingChapter.trim();
-    final last = book.latestChapter.trim();
-    final name = chapter.isNotEmpty
-        ? chapter
-        : (last.isNotEmpty ? last : '');
-    if (name.isEmpty || name == 'null') return '未开始阅读';
-    return '读到 · $name';
+    return chapter.isEmpty ? '未开始阅读' : '读到 · $chapter';
   }
 
   String _authorLabel(Book book) {
@@ -217,14 +195,20 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
   }
 
   Widget bookAction(Widget child, int i) {
+    final book = _shelfModel.shelf[i];
     return GestureDetector(
+      key: ValueKey(book.id),
       behavior: HitTestBehavior.opaque,
       onTap: () async {
-        widget.type == 'sort' ? _shelfModel.changePick(i) : await readBook(i);
+        if (isShelf) {
+          await readBook(book);
+        } else {
+          _shelfModel.changePick(book.id);
+        }
       },
-      onLongPress: () {
-        Routes.navigateTo(context, Routes.sortShelf);
-      },
+      onLongPress: isShelf
+          ? () => Routes.navigateTo(context, Routes.sortShelf)
+          : null,
       child: child,
     );
   }
@@ -251,8 +235,7 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
     );
   }
 
-  Future<void> readBook(int i) async {
-    final b = _shelfModel.shelf[i];
+  Future<void> readBook(Book b) async {
     // Prefer durable DB progress over possibly-stale in-memory shelf object.
     Book openBook = b;
     try {
@@ -274,15 +257,18 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
       Routes.read,
       params: {'read': jsonEncode(openBook)},
     );
-    _shelfModel.sort(i);
+    _shelfModel.sort(b.id);
   }
 
   Widget getBookItemView(int i, double coverW, double coverH) {
     final item = _shelfModel.shelf[i];
     return Dismissible(
       key: Key(item.id.toString()),
-      direction: DismissDirection.endToStart,
-      onDismissed: (_) => _shelfModel.modifyShelf(item),
+      direction: isShelf ? DismissDirection.endToStart : DismissDirection.none,
+      confirmDismiss: (_) async {
+        await _shelfModel.removeBook(item);
+        return false;
+      },
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
@@ -341,7 +327,8 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
                       overflow: TextOverflow.ellipsis,
                       maxLines: 1,
                     ),
-                    if (item.updatedAt.isNotEmpty && item.updatedAt != 'null') ...[
+                    if (item.updatedAt.isNotEmpty &&
+                        item.updatedAt != 'null') ...[
                       const SizedBox(height: 4),
                       Text(
                         item.updatedAt,

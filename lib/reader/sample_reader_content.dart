@@ -31,8 +31,8 @@ class SampleReaderContent implements NovelContentRepository {
   static Future<void> seedFirstRun() async {
     if (SpUtil.getBool(_seedKey)) return;
     try {
-      if ((await BookRepository.instance.getAll()).isEmpty) {
-        await BookRepository.instance.ensureExists(createBook());
+      if ((await BookRepository.instance.getShelf(0)).isEmpty) {
+        await BookRepository.instance.addToShelf(0, createBook());
       }
       await SpUtil.putBool(_seedKey, true);
     } on Object catch (error) {

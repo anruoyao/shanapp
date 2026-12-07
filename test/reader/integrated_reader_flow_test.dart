@@ -195,6 +195,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除这条段评'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
       expect(find.text('0 条段评'), findsOneWidget);
       await tester.tap(find.byTooltip('收起段评'));
       await tester.pumpAndSettle();

@@ -50,7 +50,9 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
   String? _loadError;
   String? _actionError;
   bool _loading = false;
-  bool _deleting = false;
+  bool _working = false;
+  String? _actionNotice;
+  final _reported = <int>{};
   bool _stale = false;
   bool _needsLogin = !PlatformSession.isLoggedIn;
 
@@ -67,7 +69,7 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
   }
 
   Future<void> _load({bool older = false}) async {
-    if (_loading || _deleting) return;
+    if (_loading || _working) return;
     setState(() {
       _loading = true;
       _loadError = null;
@@ -105,21 +107,26 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
     widget.onCountChanged(count);
   }
 
-  Future<void> _signIn() async {
+  Future<bool> _signIn() async {
     final signedIn = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => const Login(returnToCaller: true)),
     );
-    if (!mounted || signedIn != true) return;
+    if (!mounted || signedIn != true) return false;
     setState(() {
       _needsLogin = false;
       _actionError = null;
+      _actionNotice = null;
+      _reported.clear();
+      _items.clear();
+      _before = null;
     });
     await _load();
+    return mounted;
   }
 
   Future<void> _openComposer() async {
     final paragraph = _paragraph;
-    if (paragraph == null || _loading || _deleting) return;
+    if (paragraph == null || _loading || _working) return;
     final interruption = await showModalBottomSheet<PlatformApiException>(
       context: context,
       isScrollControlled: true,
@@ -143,6 +150,7 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
           setState(() {
             _draft = '';
             _actionError = null;
+            _actionNotice = null;
             _items.insert(0, comment);
             _updateCount((_total ?? paragraph.count) + 1);
           });
@@ -155,44 +163,37 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
     }
   }
 
-  Future<void> _openCommentActions(PlatformParagraphComment item) async {
+  Future<void> _deleteComment(PlatformParagraphComment item) async {
     final paragraph = _paragraph;
-    if (paragraph == null || _loading || _deleting) return;
-    final remove = await showModalBottomSheet<bool>(
+    if (paragraph == null ||
+        _loading ||
+        _working ||
+        _needsLogin ||
+        !item.isMine) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
       context: context,
-      shape: _panelShape,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      constraints: const BoxConstraints(maxWidth: _panelWidth),
-      builder: (context) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.delete_outline),
-                title: const Text('删除这条段评'),
-                textColor: Theme.of(context).colorScheme.error,
-                iconColor: Theme.of(context).colorScheme.error,
-                onTap: () => Navigator.pop(context, true),
-              ),
-              ListTile(
-                leading: const Icon(Icons.close_rounded),
-                title: const Text('取消'),
-                onTap: () => Navigator.pop(context),
-              ),
-            ],
+      builder: (context) => AlertDialog(
+        title: const Text('删除这条段评？'),
+        content: const Text('删除后，其他读者将无法看到这条段评。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
           ),
-        ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认删除'),
+          ),
+        ],
       ),
     );
-    if (!mounted || remove != true) return;
-    setState(() {
-      _deleting = true;
-      _actionError = null;
-    });
-    try {
+    if (!mounted || confirmed != true) return;
+    final deleted = await _runAction(() async {
       await widget.api.deleteParagraphComment(
         widget.chapterId,
         paragraph,
@@ -201,17 +202,71 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
       if (!mounted) return;
       _items.removeWhere((comment) => comment.id == item.id);
       _updateCount(math.max(0, (_total ?? paragraph.count) - 1));
+    });
+    if (mounted && deleted && _items.isEmpty && _before != null) {
+      await _load(older: true);
+    }
+  }
+
+  Future<void> _reportComment(PlatformParagraphComment item) async {
+    if (_paragraph == null ||
+        _loading ||
+        _working ||
+        _reported.contains(item.id)) {
+      return;
+    }
+    if (_needsLogin && !await _signIn()) return;
+    if (!mounted) return;
+    final paragraph = _paragraph;
+    if (paragraph == null) return;
+    // Signing in reloads the first page. The report can still reference a
+    // comment from an older page. The server checks its visibility and author.
+    if (_items.any((comment) => comment.id == item.id && comment.isMine)) {
+      setState(() => _actionError = '不能举报自己的段评');
+      return;
+    }
+
+    final reason = await showDialog<_ReportReason>(
+      context: context,
+      builder: (_) => const _ReportCommentDialog(),
+    );
+    if (!mounted || reason == null) return;
+    await _runAction(() async {
+      final alreadyReported = await widget.api.reportParagraphComment(
+        widget.chapterId,
+        paragraph,
+        commentId: item.id,
+        reason: reason.name,
+      );
+      if (!mounted) return;
+      _reported.add(item.id);
+      _actionNotice = alreadyReported ? '你已举报过这条段评' : '举报已提交';
+    });
+  }
+
+  Future<bool> _runAction(Future<void> Function() action) async {
+    setState(() {
+      _working = true;
+      _actionError = null;
+      _actionNotice = null;
+    });
+    try {
+      await action();
+      return true;
     } on PlatformApiException catch (error) {
       if (mounted) _handleActionError(error);
+      return false;
     } finally {
-      if (mounted) setState(() => _deleting = false);
+      if (mounted) setState(() => _working = false);
     }
-    if (mounted && _items.isEmpty && _before != null) await _load(older: true);
   }
 
   void _handleActionError(PlatformApiException error) {
     _actionError = error.message;
-    if (error.unauthorized) _needsLogin = true;
+    if (error.unauthorized) {
+      _needsLogin = true;
+      _reported.clear();
+    }
     if (error.code == 409) _markStale();
   }
 
@@ -222,6 +277,7 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
     _before = null;
     _total = null;
     _actionError = null;
+    _actionNotice = null;
     _loadError = publishedParagraphMismatch;
     widget.onStale();
   }
@@ -247,9 +303,9 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final total = _total;
-    final canAct = !_loading && !_deleting;
+    final canAct = !_loading && !_working;
     return PopScope(
-      canPop: !_deleting,
+      canPop: !_working,
       child: SafeArea(
         top: false,
         minimum: const EdgeInsets.only(bottom: 12),
@@ -279,7 +335,7 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
                       padding: const EdgeInsetsDirectional.only(start: 6),
                       child: IconButton(
                         tooltip: '收起段评',
-                        onPressed: _deleting
+                        onPressed: _working
                             ? null
                             : () => Navigator.pop(context),
                         icon: const Icon(Icons.keyboard_arrow_down_rounded),
@@ -290,14 +346,19 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
               ),
             ),
             Expanded(child: _commentList(theme, canAct)),
-            if (_deleting) const LinearProgressIndicator(minHeight: 2),
-            if (_actionError != null)
+            if (_working) const LinearProgressIndicator(minHeight: 2),
+            if ((_actionError ?? _actionNotice) case final message?)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
-                child: Text(
-                  _actionError!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.error,
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    message,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: _actionError != null
+                          ? colors.error
+                          : colors.primary,
+                    ),
                   ),
                 ),
               ),
@@ -388,7 +449,10 @@ class _ParagraphCommentSheetState extends State<ParagraphCommentSheet> {
                   key: ValueKey(item.id),
                   item: item,
                   isMine: !_needsLogin && item.isMine,
-                  onActions: canAct ? () => _openCommentActions(item) : null,
+                  canAct: canAct,
+                  reported: _reported.contains(item.id),
+                  onDelete: () => _deleteComment(item),
+                  onReport: () => _reportComment(item),
                 );
               },
             ),
@@ -490,12 +554,18 @@ class _ParagraphCommentRow extends StatelessWidget {
     super.key,
     required this.item,
     required this.isMine,
-    this.onActions,
+    required this.canAct,
+    required this.reported,
+    required this.onDelete,
+    required this.onReport,
   });
 
   final PlatformParagraphComment item;
   final bool isMine;
-  final VoidCallback? onActions;
+  final bool canAct;
+  final bool reported;
+  final VoidCallback onDelete;
+  final VoidCallback onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -511,10 +581,7 @@ class _ParagraphCommentRow extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: _CommentAvatar(
-              url: item.avatar,
-              initial: name.characters.first,
-            ),
+            child: _CommentAvatar(url: item.avatar),
           ),
           const SizedBox(width: 11),
           Expanded(
@@ -555,17 +622,42 @@ class _ParagraphCommentRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: '段评操作',
-                          onPressed: onActions,
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            Icons.more_vert_rounded,
-                            size: 19,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
                       ],
+                      PopupMenuButton<_CommentAction>(
+                        tooltip: '段评操作',
+                        enabled: canAct,
+                        padding: EdgeInsets.zero,
+                        position: PopupMenuPosition.under,
+                        icon: Icon(
+                          Icons.more_horiz_rounded,
+                          size: 20,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        onSelected: (action) => switch (action) {
+                          _CommentAction.delete => onDelete(),
+                          _CommentAction.report => onReport(),
+                        },
+                        itemBuilder: (_) => [
+                          if (isMine)
+                            PopupMenuItem(
+                              value: _CommentAction.delete,
+                              child: _ActionLabel(
+                                Icons.delete_outline,
+                                '删除这条段评',
+                                color: colors.error,
+                              ),
+                            )
+                          else
+                            PopupMenuItem(
+                              value: _CommentAction.report,
+                              enabled: !reported,
+                              child: _ActionLabel(
+                                Icons.flag_outlined,
+                                reported ? '已举报' : '举报段评',
+                              ),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -592,28 +684,95 @@ class _ParagraphCommentRow extends StatelessWidget {
   }
 }
 
+enum _CommentAction { delete, report }
+
+class _ActionLabel extends StatelessWidget {
+  const _ActionLabel(this.icon, this.label, {this.color});
+
+  final IconData icon;
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Icon(icon, size: 19, color: color),
+      const SizedBox(width: 10),
+      Text(label, style: color == null ? null : TextStyle(color: color)),
+    ],
+  );
+}
+
+enum _ReportReason {
+  spam('广告或垃圾信息'),
+  abuse('辱骂或骚扰'),
+  inappropriate('不当内容'),
+  spoiler('剧透'),
+  other('其他');
+
+  const _ReportReason(this.label);
+  final String label;
+}
+
+class _ReportCommentDialog extends StatefulWidget {
+  const _ReportCommentDialog();
+
+  @override
+  State<_ReportCommentDialog> createState() => _ReportCommentDialogState();
+}
+
+class _ReportCommentDialogState extends State<_ReportCommentDialog> {
+  _ReportReason? _reason;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('选择举报原因'),
+    contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    scrollable: true,
+    content: RadioGroup<_ReportReason>(
+      groupValue: _reason,
+      onChanged: (reason) => setState(() => _reason = reason),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final reason in _ReportReason.values)
+            RadioListTile<_ReportReason>(
+              value: reason,
+              title: Text(reason.label),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: _reason == null
+            ? null
+            : () => Navigator.pop(context, _reason),
+        child: const Text('提交举报'),
+      ),
+    ],
+  );
+}
+
 class _CommentAvatar extends StatelessWidget {
-  const _CommentAvatar({required this.url, required this.initial});
+  const _CommentAvatar({required this.url});
 
   final String url;
-  final String initial;
 
   @override
   Widget build(BuildContext context) {
     const size = 40.0;
-    final colors = Theme.of(context).colorScheme;
     final avatar = Uri.tryParse(url.trim());
-    final fallback = ColoredBox(
-      color: colors.secondaryContainer,
-      child: Center(
-        child: Text(
-          initial,
-          style: TextStyle(
-            color: colors.onSecondaryContainer,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
+    final fallback = Image.asset(
+      'images/fu.png',
+      fit: BoxFit.cover,
+      excludeFromSemantics: true,
     );
     return ClipOval(
       child: SizedBox.square(

@@ -71,7 +71,7 @@ class _MainShellState extends State<MainShell> {
         index: _index,
         children: [
           HomePage(active: _index == 0),
-          BookShelf(),
+          BookShelf(active: _index == 1),
           // 发现页保留给后续广场论坛，本次不渲染。
           const SizedBox.shrink(),
           Me(embedded: true),

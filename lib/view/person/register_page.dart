@@ -45,11 +45,13 @@ class _RegisterState extends ConsumerState<Register> {
         password: pwd,
         confirmPassword: repassword,
       );
+      if (!mounted) return;
       final user = result.user;
       if (result.success && user != null) {
+        final shelf = ref.read(shelfModelProvider);
         await PlatformSession.save(token: result.token, user: user);
         BotToast.showText(text: '注册成功');
-        await ref.read(shelfModelProvider).refreshShelf();
+        await shelf.refreshShelf();
         if (!mounted) return;
         Navigator.of(context).popUntil(ModalRoute.withName('/'));
         return;

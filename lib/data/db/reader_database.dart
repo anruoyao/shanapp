@@ -1,57 +1,93 @@
 import 'dart:io';
 
+import 'package:book/platform/platform_config.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Single SQLite database for 爱看书.
 ///
-/// Holds shelf (`books`) and chapter cache (`chapters`).
+/// Stores book metadata, chapter cache, and local/account shelf membership.
 class ReaderDatabase {
   ReaderDatabase._();
   static final ReaderDatabase instance = ReaderDatabase._();
 
-  /// Schema version. Bumped when tables change; no upgrade path — wipe+recreate.
-  static const int version = 2;
+  static const int version = 3;
   static const String fileName = 'reader.db';
 
-  Database? _db;
+  Future<Database>? _opening;
 
-  Future<Database> get database async {
-    final existing = _db;
-    if (existing != null) return existing;
-    _db = await _open();
-    return _db!;
-  }
+  Future<Database> get database => _opening ??= _open();
 
   Future<Database> _open() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final path = p.join(dir.path, fileName);
-    return openDatabase(
-      path,
-      version: version,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
-      onConfigure: (db) async {
-        await db.execute('PRAGMA foreign_keys = ON');
-      },
-    );
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      return await openAt(p.join(dir.path, fileName));
+    } catch (_) {
+      _opening = null;
+      rethrow;
+    }
   }
 
-  Future<void> _onCreate(Database db, int version) async {
+  static Future<Database> openAt(String path, {DatabaseFactory? factory}) =>
+      (factory ?? databaseFactory).openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: version,
+          onCreate: _onCreate,
+          onUpgrade: _onUpgrade,
+          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+        ),
+      );
+
+  static Future<void> _onCreate(Database db, int version) async {
     await _createBooks(db);
     await _createChapters(db);
+    await _createShelf(db);
   }
 
-  /// No data migration — rebuild tables when schema version jumps.
-  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    await db.execute('DROP TABLE IF EXISTS chapters');
-    await db.execute('DROP TABLE IF EXISTS books');
-    await db.execute('DROP TABLE IF EXISTS sources');
-    await _onCreate(db, newVersion);
+  static Future<void> _onUpgrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 3) {
+      await _createShelf(db);
+      // Every v2 books row was displayed on the local shelf. Keep them all.
+      await db.execute(
+        '''
+INSERT INTO shelf_entries (owner, book_id, sort_time)
+SELECT CASE
+  WHEN source_url = ? AND id = ? || CAST(substr(id, ?) AS INTEGER)
+    AND CAST(substr(id, ?) AS INTEGER) BETWEEN 1 AND 4294967295
+  THEN 0 ELSE -1 END, id, sort_time
+FROM books
+''',
+        [
+          PlatformConfig.sourceUrl,
+          PlatformConfig.bookIdPrefix,
+          PlatformConfig.bookIdPrefix.length + 1,
+          PlatformConfig.bookIdPrefix.length + 1,
+        ],
+      );
+    }
   }
 
-  Future<void> _createBooks(Database db) async {
+  static Future<void> _createShelf(Database db) async {
+    await db.execute('''
+CREATE TABLE shelf_entries (
+  owner INTEGER NOT NULL,
+  book_id TEXT NOT NULL,
+  sort_time INTEGER NOT NULL,
+  present INTEGER NOT NULL DEFAULT 1,
+  pending INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (owner, book_id),
+  FOREIGN KEY (book_id) REFERENCES books (id) ON DELETE CASCADE
+)
+''');
+  }
+
+  static Future<void> _createBooks(Database db) async {
     await db.execute('''
 CREATE TABLE books (
   id TEXT PRIMARY KEY NOT NULL,
@@ -73,12 +109,10 @@ CREATE TABLE books (
   has_update INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL DEFAULT ''
 )''');
-    await db.execute(
-      'CREATE INDEX idx_books_sort ON books (sort_time DESC)',
-    );
+    await db.execute('CREATE INDEX idx_books_sort ON books (sort_time DESC)');
   }
 
-  Future<void> _createChapters(Database db) async {
+  static Future<void> _createChapters(Database db) async {
     await db.execute('''
 CREATE TABLE chapters (
   id TEXT PRIMARY KEY NOT NULL,
@@ -95,20 +129,17 @@ CREATE TABLE chapters (
   pages_cached_at INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (book_id) REFERENCES books (id) ON DELETE CASCADE
 )''');
-    await db.execute(
-      'CREATE INDEX idx_chapters_book ON chapters (book_id)',
-    );
+    await db.execute('CREATE INDEX idx_chapters_book ON chapters (book_id)');
     await db.execute(
       'CREATE UNIQUE INDEX idx_chapters_book_ord ON chapters (book_id, ord)',
     );
-    await db.execute(
-      'CREATE INDEX idx_chapters_url ON chapters (url)',
-    );
+    await db.execute('CREATE INDEX idx_chapters_url ON chapters (url)');
   }
 
   Future<void> close() async {
-    await _db?.close();
-    _db = null;
+    final db = await _opening;
+    await db?.close();
+    _opening = null;
   }
 
   /// Delete legacy multi-file DBs (no data migration).

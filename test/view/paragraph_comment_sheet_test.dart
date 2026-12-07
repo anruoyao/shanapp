@@ -2,8 +2,10 @@ import 'package:book/common/common.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
+import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/view/book/paragraph_comment_sheet.dart';
+import 'package:book/view/person/login_page.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,9 +55,16 @@ void main() {
     expect(find.text('1 条段评'), findsOneWidget);
     expect(find.text(_quote), findsOneWidget);
     expect(find.text('读者乙'), findsOneWidget);
-    expect(find.text('读'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image == const AssetImage('images/fu.png'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('2020年5月17日'), findsOneWidget);
-    expect(find.byTooltip('段评操作'), findsNothing);
+    expect(find.byTooltip('段评操作'), findsOneWidget);
 
     await tester.tap(find.text('写段评…'));
     await tester.pumpAndSettle();
@@ -99,20 +108,128 @@ void main() {
     expect(requests.last.data['text'], '补充一句评论😊');
     expect(counts, [1, 2]);
 
-    await tester.tap(find.byTooltip('段评操作'));
+    final ownMenu = find.byTooltip('段评操作').first;
+    await tester.tap(ownMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('举报段评'), findsNothing);
+    await tester.tap(find.text('删除这条段评'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(counts, [1, 2]);
-    await tester.tap(find.byTooltip('段评操作'));
+    await tester.tap(ownMenu);
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除这条段评'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认删除'));
     await tester.pumpAndSettle();
     expect(requests.last.data, containsPair('comment_id', 12));
     expect(requests.last.data, containsPair('action', 'delete'));
     expect(counts, [1, 2, 1]);
     expect(find.text('补充一句评论😊'), findsNothing);
     expect(find.text('1 条段评'), findsOneWidget);
+  });
+
+  testWidgets('reports another reader’s comment without changing its count', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(360, 700));
+    await PlatformSession.save(
+      token: 'report-fixture',
+      user: PlatformUser(ucode: 7),
+    );
+    final counts = <int>[];
+    final posts = <Map>[];
+    final api = _fixture((request) {
+      if (request.method == 'GET') {
+        return _ok({
+          'list': [_existing],
+          'total': 1,
+        });
+      }
+      expect(request.headers['Authorization'], 'Bearer report-fixture');
+      posts.add(request.data as Map);
+      return posts.length == 1
+          ? {'code': 503, 'msg': '段评举报暂不可用'}
+          : _ok({'already_reported': true});
+    });
+    await _openSheet(tester, api, onCountChanged: counts.add);
+    expect(tester.getCenter(find.byTooltip('段评操作')).dx, greaterThan(280));
+
+    Future<void> openReport() async {
+      await tester.tap(find.byTooltip('段评操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除这条段评'), findsNothing);
+      await tester.tap(find.text('举报段评'));
+      await tester.pumpAndSettle();
+    }
+
+    await openReport();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '提交举报'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(posts, isEmpty);
+
+    for (final expected in ['段评举报暂不可用', '你已举报过这条段评']) {
+      await openReport();
+      await tester.tap(find.text('辱骂或骚扰'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('提交举报'));
+      await tester.pumpAndSettle();
+      expect(find.text(expected), findsOneWidget);
+    }
+    expect(posts, [
+      for (var i = 0; i < 2; i++)
+        {
+          'chapter_id': 123,
+          'paragraph': 3,
+          'hash': 'hash',
+          'action': 'report',
+          'comment_id': 11,
+          'reason': 'abuse',
+        },
+    ]);
+    expect(counts, [1]);
+    expect(find.text('这一段写得很好。'), findsOneWidget);
+    await tester.tap(find.byTooltip('段评操作'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PopupMenuItem<dynamic>>(
+            find.ancestor(
+              of: find.text('已举报'),
+              matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+            ),
+          )
+          .enabled,
+      isFalse,
+    );
+  });
+
+  testWidgets('asks a guest to sign in before reporting', (tester) async {
+    _viewport(tester, const Size(360, 740));
+    final api = _fixture((request) {
+      expect(request.method, 'GET');
+      return _ok({
+        'list': [_existing],
+        'total': 1,
+      });
+    });
+    await _openSheet(tester, api);
+    await tester.tap(find.byTooltip('段评操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('举报段评'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Login), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('1 条段评'), findsOneWidget);
+    expect(find.text('选择举报原因'), findsNothing);
   });
 
   testWidgets(

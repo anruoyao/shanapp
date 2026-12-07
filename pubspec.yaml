@@ -47,6 +47,8 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Exercise the real SQLite migration in host-side tests.
+  sqflite_common_ffi: '>=2.3.7 <2.4.0'
   build_runner: ^2.4.15
   json_serializable: ^6.9.5
 

@@ -1,4 +1,5 @@
 import 'package:book/common/app_log.dart';
+import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
@@ -20,6 +21,7 @@ class PlatformApiException implements Exception {
 }
 
 const _paragraphCommentsRoute = 'chapter/paragraph-comments';
+const _shelfSyncRoute = 'shelf/sync';
 
 /// 小说平台 App API 客户端。
 ///
@@ -192,6 +194,32 @@ class PlatformApi {
     });
   }
 
+  Future<bool> reportParagraphComment(
+    int chapterId,
+    PlatformParagraph paragraph, {
+    required int commentId,
+    required String reason,
+  }) async {
+    try {
+      final data = platformMap(
+        await _post(_paragraphCommentsRoute, {
+          'chapter_id': chapterId,
+          'paragraph': paragraph.number,
+          'hash': paragraph.hash,
+          'action': 'report',
+          'comment_id': commentId,
+          'reason': reason,
+        }),
+      );
+      return platformBool(data['already_reported']);
+    } on PlatformApiException catch (error) {
+      if (error.code == 422 && error.message == '请输入评论内容') {
+        throw PlatformApiException(503, '服务器暂未开放段评举报');
+      }
+      rethrow;
+    }
+  }
+
   /// 检查后台发布的最新 App 版本，无发布记录时返回 null。
   Future<PlatformAppVersion?> appVersion({required int versionCode}) async {
     final data = platformMap(
@@ -200,6 +228,63 @@ class PlatformApi {
     final latest = data['latest'];
     if (latest is! Map) return null;
     return PlatformAppVersion.fromJson(platformMap(latest));
+  }
+
+  /// Use the same account and token throughout a sync, including retries.
+  Future<Set<int>> pushShelfChanges(
+    PlatformAccount account,
+    List<({int bookId, bool present})> changes,
+  ) async {
+    final data = platformMap(
+      await _send(
+        _shelfSyncRoute,
+        post: true,
+        authToken: account.token,
+        body: {
+          'account_id': account.id,
+          'changes': [
+            for (final change in changes)
+              {'book_id': change.bookId, 'present': change.present},
+          ],
+        },
+      ),
+    );
+    _checkShelfAccount(data, account);
+    final unavailable = data['unavailable_ids'];
+    if (unavailable is! List ||
+        unavailable.any((id) => id is! int || id <= 0)) {
+      throw PlatformApiException(-1, '云书架返回格式异常');
+    }
+    return unavailable.cast<int>().toSet();
+  }
+
+  Future<List<Book>> cloudShelf(PlatformAccount account) async {
+    final data = platformMap(
+      await _send(
+        _shelfSyncRoute,
+        authToken: account.token,
+        query: {'account_id': account.id},
+      ),
+    );
+    _checkShelfAccount(data, account);
+    final rows = data['list'];
+    if (rows is! List) throw PlatformApiException(-1, '云书架返回格式异常');
+    return [for (final row in rows) _shelfBook(platformMap(row))];
+  }
+
+  Book _shelfBook(Map<String, dynamic> json) {
+    final card = PlatformBook.fromJson(json);
+    if (card.id <= 0 || card.id > 4294967295 || json['title'] is! String) {
+      throw PlatformApiException(-1, '云书架返回书籍数据不完整');
+    }
+    return card.toBook(latestChapter: platformStr(json['latest_chapter']))
+      ..sortTime = platformInt(json['shelved_at_ms']);
+  }
+
+  void _checkShelfAccount(Map<String, dynamic> data, PlatformAccount account) {
+    if (platformInt(data['account_id']) != account.id) {
+      throw PlatformApiException(-1, '云书架返回账号异常');
+    }
   }
 
   // ---- 账号 -----------------------------------------------------------------
@@ -261,8 +346,9 @@ class PlatformApi {
     Map<String, dynamic>? query,
     Map<String, dynamic>? body,
     bool post = false,
+    String? authToken,
   }) async {
-    final token = PlatformSession.token;
+    final token = authToken ?? PlatformSession.token;
     try {
       final response = await _dio.request<Object?>(
         PlatformConfig.apiBase,
@@ -284,6 +370,9 @@ class PlatformApi {
           route == _paragraphCommentsRoute &&
           message == '接口不存在') {
         throw PlatformApiException(code, '服务器暂未开放段落评论');
+      }
+      if (code == 404 && route == _shelfSyncRoute && message == '接口不存在') {
+        throw PlatformApiException(code, '服务器暂未开放书架同步');
       }
       if (code != 0) {
         throw PlatformApiException(

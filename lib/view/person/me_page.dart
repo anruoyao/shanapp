@@ -594,9 +594,11 @@ class Me extends ConsumerWidget {
             isDestructiveAction: true,
             onPressed: () async {
               Navigator.of(dialogContext).pop();
-              await PlatformApi.instance.logout();
+              final shelf = ref.read(shelfModelProvider);
+              final revoke = PlatformApi.instance.logout();
               await PlatformSession.clear();
-              await ref.read(shelfModelProvider).dropAccountOut();
+              await shelf.dropAccountOut();
+              await revoke;
             },
             child: const Text('退出'),
           ),
@@ -851,7 +853,10 @@ class _RecentSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final recent = books.take(10).toList();
+    final recent = books
+        .where((book) => book.readingChapter.isNotEmpty)
+        .take(10)
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

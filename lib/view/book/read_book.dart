@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:book/common/app_log.dart';
-import 'package:book/common/local_store.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_content_repository.dart';
@@ -142,14 +141,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
         );
         if (add == null || !mounted) return;
         if (add) {
-          await shelf.modifyShelf(_source.book);
-        } else {
-          // Stop dispose/lifecycle writes before removing the temporary row.
-          _progress.enabled = false;
-          await ref.read(readerBookRepositoryProvider).delete(widget.book.id);
-          await SpUtil.remove(
-            PlatformReaderProgressStore.keyFor(widget.book.id),
-          );
+          await shelf.addBook(_source.book);
         }
       }
       if (!mounted) return;
