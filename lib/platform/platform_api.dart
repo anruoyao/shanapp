@@ -178,6 +178,20 @@ class PlatformApi {
     ),
   );
 
+  Future<void> deleteParagraphComment(
+    int chapterId,
+    PlatformParagraph paragraph,
+    int commentId,
+  ) async {
+    await _post(_paragraphCommentsRoute, {
+      'chapter_id': chapterId,
+      'paragraph': paragraph.number,
+      'hash': paragraph.hash,
+      'action': 'delete',
+      'comment_id': commentId,
+    });
+  }
+
   /// 检查后台发布的最新 App 版本，无发布记录时返回 null。
   Future<PlatformAppVersion?> appVersion({required int versionCode}) async {
     final data = platformMap(

@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'reader_theme.dart';
 
-/// 阅读页内容区统一内边距（正文排版与分页测量共用同一基准）。
-const double kReaderParagraphCommentWidth = 40;
+/// 段尾角标的右侧预留空间（正文排版与分页测量共用）。
+const double kReaderParagraphCommentWidth = 32;
 
+/// 阅读页内容区统一内边距。
 const EdgeInsets kReaderPagePadding = EdgeInsets.fromLTRB(20, 12, 20, 16);
 
 /// 头部章节名与底部信息栏预留的高度（分页时从可用高度中扣除）。

@@ -57,6 +57,33 @@ void main() {
     },
   );
 
+  test(
+    'parses comment avatars and ownership while preserving old payloads',
+    () {
+      final comment = PlatformParagraphComment.fromJson({
+        'id': 7,
+        'author': '读者甲',
+        'avatar': 'https://shbook.top/avatar.jpg',
+        'is_mine': true,
+        'text': '这段写得很好',
+        'created_at': '2026-05-17 18:24:46',
+      });
+
+      expect(comment.avatar, 'https://shbook.top/avatar.jpg');
+      expect(comment.isMine, isTrue);
+      expect(comment.author, '读者甲');
+
+      final oldPayload = PlatformParagraphComment.fromJson({
+        'id': 8,
+        'author': '旧接口读者',
+        'text': '兼容旧接口',
+        'created_at': '2026-05-17 18:24:46',
+      });
+      expect(oldPayload.avatar, isEmpty);
+      expect(oldPayload.isMine, isFalse);
+    },
+  );
+
   PlatformParagraph paragraph(int number, String text) => PlatformParagraph(
     number,
     sha256.convert(utf8.encode(text)).toString(),

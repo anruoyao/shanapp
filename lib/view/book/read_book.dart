@@ -25,10 +25,12 @@ class ReadBook extends ConsumerStatefulWidget {
     super.key,
     this.reading = false,
     this.chapterIndex,
+    this.api,
   });
 
   final Book book;
   final bool reading;
+  final PlatformApi? api;
 
   /// 起始章节索引；为空时按已保存的阅读进度打开。
   final int? chapterIndex;
@@ -41,7 +43,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   final _controller = reader.BookReaderController();
   final _commentsRefresh = ValueNotifier<int>(0);
   final _comments = LocalReaderCommentStore();
-  final _api = PlatformApi.instance;
+  late final _api = widget.api ?? PlatformApi.instance;
   final _paragraphs = <int, List<PlatformParagraph>>{};
   final _paragraphRequests = <int, Future<List<PlatformParagraph>>>{};
   Map<int, Map<int, int>> _paragraphCounts = const {};
@@ -237,23 +239,31 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     _controller.stopAutoTurn();
     try {
       final readerTheme = _config.theme;
+      final colors =
+          ColorScheme.fromSeed(
+            seedColor: const Color(0xFFB34E32),
+            brightness: readerTheme.isDark ? Brightness.dark : Brightness.light,
+          ).copyWith(
+            surface: readerTheme.panelColor,
+            onSurface: readerTheme.textColor,
+          );
       await showModalBottomSheet<void>(
         context: context,
         backgroundColor: readerTheme.panelColor,
         isScrollControlled: true,
         useSafeArea: true,
+        showDragHandle: false,
+        enableDrag: false,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
         constraints: const BoxConstraints(maxWidth: 560),
         builder: (context) => FractionallySizedBox(
-          heightFactor: 0.86,
+          heightFactor: 0.82,
           child: Theme(
             data: ThemeData(
               fontFamily: _config.fontFamily,
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: readerTheme.accentColor,
-                brightness: readerTheme.isDark
-                    ? Brightness.dark
-                    : Brightness.light,
-              ),
+              colorScheme: colors,
             ),
             child: ParagraphCommentSheet(
               api: _api,
@@ -291,15 +301,16 @@ class _ReadBookState extends ConsumerState<ReadBook> {
                       );
                     }
                   : null,
-              onPosted: () {
+              onCountChanged: (count) {
                 if (!mounted) return;
                 final matches = _paragraphs[chapter];
                 if (matches == null || index >= matches.length) return;
                 final paragraph = matches[index];
+                if (paragraph.count == count) return;
                 matches[index] = PlatformParagraph(
                   paragraph.number,
                   paragraph.hash,
-                  paragraph.count + 1,
+                  count,
                 );
                 _updateCounts(chapter, matches);
               },

@@ -1,12 +1,20 @@
+import 'dart:convert';
+
+import 'package:book/common/common.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/data/repositories/book_repository.dart';
 import 'package:book/entity/book.dart';
+import 'package:book/entity/chapter_toc_entry.dart';
 import 'package:book/model/shelf_model.dart';
+import 'package:book/platform/platform_api.dart';
+import 'package:book/reader/novel_content_repository.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/reader/reader_preferences.dart';
 import 'package:book/reader/sample_reader_content.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/read_book.dart';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_book_reader/flutter_book_reader.dart' as reader;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -107,6 +115,104 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'opens an inline badge and removes it after deleting the last comment',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await SpUtil.putString(PrefsKeys.platformToken, 'fixture');
+      final book = Book(
+        id: 'fixture',
+        sourceUrl: 'platform://shbook',
+        name: '海风',
+      );
+      final hash = sha256.convert(utf8.encode(_CommentChapter.body)).toString();
+      final api = PlatformApi(
+        dio: Dio()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (request, handler) {
+                final query = request.queryParameters;
+                if (request.method == 'POST') {
+                  expect(request.data, containsPair('comment_id', 7));
+                  expect(request.data, containsPair('action', 'delete'));
+                }
+                handler.resolve(
+                  Response(
+                    requestOptions: request,
+                    data: {
+                      'code': 0,
+                      'data': request.method == 'POST'
+                          ? null
+                          : query['paragraph'] == null
+                          ? {
+                              'paragraphs': [
+                                {'paragraph': 2, 'hash': hash, 'count': 1},
+                              ],
+                            }
+                          : {
+                              'total': 1,
+                              'list': [
+                                {
+                                  'id': 7,
+                                  'author': '读者甲',
+                                  'text': '喜欢这个开头。',
+                                  'is_mine': true,
+                                },
+                              ],
+                            },
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            shelfModelProvider.overrideWith(
+              (ref) => ShelfModel()..shelf = [book],
+            ),
+            readerBookRepositoryProvider.overrideWithValue(_Books(book)),
+            novelContentRepositoryProvider.overrideWithValue(_CommentChapter()),
+          ],
+          child: MaterialApp(home: ReadBook(book, api: api)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final badge = find.text('1').hitTestable();
+      expect(badge, findsOneWidget);
+      expect(tester.getCenter(badge).dx, lessThan(200));
+      await tester.tap(badge);
+      await tester.pumpAndSettle();
+      expect(find.text('1 条段评'), findsOneWidget);
+      await tester.tap(find.byTooltip('段评操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除这条段评'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 条段评'), findsOneWidget);
+      await tester.tap(find.byTooltip('收起段评'));
+      await tester.pumpAndSettle();
+      expect(badge, findsNothing);
+    },
+  );
+}
+
+class _CommentChapter extends NovelContentRepository {
+  static const body = '海风。';
+
+  @override
+  Future<List<ChapterTocEntry>> loadCatalog(Book book) async => [
+    ChapterTocEntry(id: 'chapter', title: '第一章', url: '101'),
+  ];
+
+  @override
+  Future<String> loadChapter(Book book, ChapterTocEntry chapter) async => body;
 }
 
 class _Books extends BookRepository {

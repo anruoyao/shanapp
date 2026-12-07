@@ -550,7 +550,7 @@ class _ReaderProseState extends State<ReaderProse> {
     );
   }
 
-  /// 段尾「段评」角标：一个灰色小药丸（评论图标 + 数字），点击把段落信息抛给业务方。
+  /// 段尾的本地笔记角标。
   InlineSpan _badgeSpan(ReaderSegmentScope scope, (int, int, int) badge) {
     final (int start, int end, int count) = badge;
     return WidgetSpan(
@@ -576,29 +576,28 @@ class _ReaderProseState extends State<ReaderProse> {
   Widget _badgePill(int count) {
     final Color c = _config.theme.subTextColor;
     final String label = count > 99 ? '99+' : '$count';
-    // 描边对话气泡（含左下小尾巴）+ 居中评论数，观感更轻更精致。
     return SizedBox(
-      width: 34,
-      height: 22,
+      width: 26,
+      height: 18,
       child: Stack(
         children: <Widget>[
           Positioned.fill(
             child: CustomPaint(painter: _CommentBubblePainter(c)),
           ),
-          // 数字落在气泡主体（上部，尾巴在下方）。
           Positioned(
             left: 0,
             right: 0,
             top: 0,
-            height: 17,
+            height: 14,
             child: Center(
               child: Text(
                 label,
+                textScaler: TextScaler.noScaling,
                 style: TextStyle(
-                  fontSize: 10,
-                  height: 1.0,
+                  fontSize: 9,
+                  height: 1,
                   color: c,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),
@@ -1184,6 +1183,8 @@ class _ReaderProseState extends State<ReaderProse> {
     final int count = segScope!.paragraphCounts[widget.chapterIndex]
             ?[block.paragraphIndex] ??
         0;
+    void openComments() =>
+        onParagraphTap(widget.chapterIndex, block.paragraphIndex);
     return Stack(
       children: <Widget>[
         Padding(
@@ -1191,24 +1192,25 @@ class _ReaderProseState extends State<ReaderProse> {
           child: selectableContent,
         ),
         if (_config.showSegmentComments && count > 0 && block.isParagraphEnd)
-          Positioned(
-            top: 0,
-            bottom: 0,
-            right: 0,
-            width: kReaderParagraphCommentWidth,
-            child: Align(
-              alignment: Alignment.bottomRight,
+          Positioned.fill(
+            child: CustomSingleChildLayout(
+              delegate: _ParagraphBadgeLayout(
+                key,
+                _plainForSpan(block).length + (badge == null ? 0 : 1),
+              ),
               child: Semantics(
                 button: true,
                 label: '${segScope.paragraphLabel} $count',
-                onTap: () =>
-                    onParagraphTap(widget.chapterIndex, block.paragraphIndex),
                 excludeSemantics: true,
+                onTap: openComments,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () =>
-                      onParagraphTap(widget.chapterIndex, block.paragraphIndex),
-                  child: _badgePill(count),
+                  onTap: openComments,
+                  child: SizedBox(
+                    width: 34,
+                    height: 32,
+                    child: Center(child: _badgePill(count)),
+                  ),
                 ),
               ),
             ),
@@ -1216,6 +1218,40 @@ class _ReaderProseState extends State<ReaderProse> {
       ],
     );
   }
+}
+
+/// 将角标贴在最后一行正文后，共用分页预留的右侧空间，避免因评论数变化重排。
+class _ParagraphBadgeLayout extends SingleChildLayoutDelegate {
+  const _ParagraphBadgeLayout(this.paragraphKey, this.textEnd);
+
+  final GlobalKey paragraphKey;
+  final int textEnd;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final double right = size.width - childSize.width;
+    final double bottom = size.height - childSize.height;
+    final RenderObject? paragraph =
+        paragraphKey.currentContext?.findRenderObject();
+    if (paragraph is! RenderParagraph) return Offset(right, bottom);
+    final TextPosition end = TextPosition(
+      offset: textEnd,
+      affinity: TextAffinity.upstream,
+    );
+    final Offset caret = paragraph.getOffsetForCaret(end, Rect.zero);
+    final double lineHeight = paragraph.getFullHeightForCaret(end);
+    return Offset(
+      (caret.dx + 2).clamp(0.0, right),
+      (caret.dy + (lineHeight - childSize.height) / 2).clamp(0.0, bottom),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_ParagraphBadgeLayout oldDelegate) => true;
 }
 
 /// 在段落文字后面绘制选区高亮块。
@@ -1307,7 +1343,7 @@ class _UnderlinePainter extends CustomPainter {
       old.paragraphKey != paragraphKey;
 }
 
-/// 段尾「段评」角标的描边对话气泡（34×22，左下带小尾巴），仅描边不填充。
+/// 段尾「段评」角标的紧凑描边气泡。
 class _CommentBubblePainter extends CustomPainter {
   _CommentBubblePainter(this.color);
 
@@ -1315,9 +1351,11 @@ class _CommentBubblePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 34, size.height / 22);
     final Paint paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
+      ..strokeWidth = 1.6
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
       ..color = color;
@@ -1340,6 +1378,7 @@ class _CommentBubblePainter extends CustomPainter {
           radius: const Radius.circular(6.5), clockwise: true)
       ..close();
     canvas.drawPath(path, paint);
+    canvas.restore();
   }
 
   @override
