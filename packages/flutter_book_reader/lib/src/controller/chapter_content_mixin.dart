@@ -64,6 +64,15 @@ mixin ChapterContentMixin on ReaderControllerBase {
     }
   }
 
+  void replaceChapterBody(int index, String body) {
+    _bodies[index] = body;
+    _errors.remove(index);
+    _pageCache.removeWhere((String key, _) => key.endsWith('|$index'));
+    signature = '';
+    _evictIfNeeded();
+    notifyListeners();
+  }
+
   /// 重试加载失败的章节。
   Future<void> retry(int index) {
     _errors.remove(index);

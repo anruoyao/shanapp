@@ -56,18 +56,22 @@ class ReaderSelectionScope extends InheritedWidget {
     super.key,
     required this.enabled,
     required this.onAction,
+    this.commentLabel,
     required super.child,
   });
 
   final bool enabled;
   final ReaderTextActionCallback? onAction;
+  final String? commentLabel;
 
   static ReaderSelectionScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ReaderSelectionScope>();
 
   @override
   bool updateShouldNotify(ReaderSelectionScope old) =>
-      enabled != old.enabled || onAction != old.onAction;
+      enabled != old.enabled ||
+      onAction != old.onAction ||
+      commentLabel != old.commentLabel;
 }
 
 /// 向阅读子树提供「划线」的当前数据与增删回调。
@@ -136,6 +140,9 @@ class ReaderSegmentScope extends InheritedWidget {
     super.key,
     required this.comments,
     required this.onTap,
+    required this.paragraphCounts,
+    required this.onParagraphTap,
+    required this.paragraphLabel,
     required super.child,
   });
 
@@ -145,12 +152,20 @@ class ReaderSegmentScope extends InheritedWidget {
   /// 点击段尾角标的回调；为空时不显示角标。
   final ReaderSegmentTapCallback? onTap;
 
+  final Map<int, Map<int, int>> paragraphCounts;
+  final void Function(int chapterIndex, int paragraphIndex)? onParagraphTap;
+  final String paragraphLabel;
+
   static ReaderSegmentScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ReaderSegmentScope>();
 
   @override
   bool updateShouldNotify(ReaderSegmentScope old) =>
-      !identical(comments, old.comments) || onTap != old.onTap;
+      !identical(comments, old.comments) ||
+      onTap != old.onTap ||
+      !identical(paragraphCounts, old.paragraphCounts) ||
+      onParagraphTap != old.onParagraphTap ||
+      paragraphLabel != old.paragraphLabel;
 }
 
 /// 向阅读子树提供「当前朗读位置」的高亮区间（听书跟读用）。[chapterIndex] 为该区间所属

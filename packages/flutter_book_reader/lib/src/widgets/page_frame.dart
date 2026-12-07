@@ -110,6 +110,7 @@ class ReaderPageContent extends StatelessWidget {
     required this.progress,
     this.pageStartOffset = 0,
     this.leadingParagraphStart,
+    this.allowOffPageSelection = true,
     this.chapterEnd,
     this.padding = kReaderPagePadding,
   });
@@ -131,6 +132,7 @@ class ReaderPageContent extends StatelessWidget {
 
   /// 页首延续段落的真实起始偏移（段评角标跨页统计用），见 [ReaderProse.leadingParagraphStart]。
   final int? leadingParagraphStart;
+  final bool allowOffPageSelection;
 
   /// 章末自定义组件（仅本章最后一页传入）：排在正文下方、页脚之上。
   /// 分页已为它预留高度，因此正文不会被它挤掉，见 `chapterEndReserve`。
@@ -167,6 +169,7 @@ class ReaderPageContent extends StatelessWidget {
                     chapterTitle: chapterTitle,
                     pageStartOffset: pageStartOffset,
                     leadingParagraphStart: leadingParagraphStart,
+                    allowOffPageSelection: allowOffPageSelection,
                   ),
                 ),
                 if (chapterEnd != null) chapterEnd!,
@@ -189,8 +192,7 @@ class ReaderPageContent extends StatelessWidget {
 
 /// 按文本块渲染一页正文；支持长按选中（见 [ReaderSelectionScope]）。
 ///
-/// 选中规则：长按某段落 —— 若该段 ≤ 2 行，选中整段；若 ≥ 3 行，选中手指所在行
-/// 及其上下各一行（共 3 行）。选中后在其上方弹出「复制 / 划线 / 查询 / 分享」工具条。
+/// 长按选中整段，拖动手柄可调整当前页的选区。
 class ReaderProse extends StatefulWidget {
   const ReaderProse({
     super.key,
@@ -201,6 +203,7 @@ class ReaderProse extends StatefulWidget {
     this.chapterTitle = '',
     this.pageStartOffset = 0,
     this.leadingParagraphStart,
+    this.allowOffPageSelection = true,
   });
 
   final ReaderPage page;
@@ -219,6 +222,7 @@ class ReaderProse extends StatefulWidget {
   /// 若本页以「上一页某段的延续块」开头，则为该段真实起始偏移；否则为 null（用本页起始）。
   /// 段评角标跨页时据此统计整段评论数，避免漏掉落在前一页那部分的评论。
   final int? leadingParagraphStart;
+  final bool allowOffPageSelection;
 
   @override
   State<ReaderProse> createState() => _ReaderProseState();
@@ -237,8 +241,8 @@ class _ReaderProseState extends State<ReaderProse> {
   int _endOff = 0;
   String _selText = '';
 
-  /// 选中时缓存的缩进宽度（整页统一），供跨块纯文本换算。
-  double _selIndentWidth = 0;
+  /// 跨页段落的完整章内选区；手柄移动后以当前页选区为准。
+  (int, int)? _offPageSelection;
 
   /// 是否正在拖动手柄：拖动时隐藏气泡菜单，松手后再显示。
   bool _draggingHandle = false;
@@ -295,7 +299,8 @@ class _ReaderProseState extends State<ReaderProse> {
     // 立即清除选中态，避免浮层读取「待布局」的 RenderParagraph 触发断言 / 错位。
     if (!identical(widget.page, old.page) ||
         widget.pageStartOffset != old.pageStartOffset ||
-        widget.chapterIndex != old.chapterIndex) {
+        widget.chapterIndex != old.chapterIndex ||
+        widget.allowOffPageSelection != old.allowOffPageSelection) {
       if (_hasSel || _toolbar != null) {
         _removeToolbar();
         _draggingHandle = false;
@@ -305,6 +310,7 @@ class _ReaderProseState extends State<ReaderProse> {
               _startBlock = null;
               _endBlock = null;
               _selText = '';
+              _offPageSelection = null;
             });
           }
         });
@@ -331,6 +337,7 @@ class _ReaderProseState extends State<ReaderProse> {
         _startBlock = null;
         _endBlock = null;
         _selText = '';
+        _offPageSelection = null;
       });
     }
   }
@@ -350,7 +357,7 @@ class _ReaderProseState extends State<ReaderProse> {
   /// 块 i 的选区在其内部的 [lo, hi)（不在选区内返回 null）。
   TextSelection? _localSel(int i) {
     if (!_hasSel || i < _startBlock! || i > _endBlock!) return null;
-    final String plain = _plainForSpan(widget.page[i], _selIndentWidth);
+    final String plain = _plainForSpan(widget.page[i]);
     final int lo = i == _startBlock! ? _startOff : _minBase(i);
     final int hi = i == _endBlock! ? _endOff : plain.length;
     if (hi <= lo) return null;
@@ -364,7 +371,7 @@ class _ReaderProseState extends State<ReaderProse> {
     for (int i = _startBlock!; i <= _endBlock!; i++) {
       final TextSelection? ls = _localSel(i);
       if (ls == null) continue;
-      final String plain = _plainForSpan(widget.page[i], _selIndentWidth);
+      final String plain = _plainForSpan(widget.page[i]);
       final String part = plain.substring(ls.start, ls.end).replaceAll('￼', '');
       if (sb.isNotEmpty && widget.page[i].isParagraphStart) sb.write('\n');
       sb.write(part);
@@ -435,6 +442,8 @@ class _ReaderProseState extends State<ReaderProse> {
   /// 当前选区对应的本章 [start, end)；无选中返回 null。
   (int, int)? _selChapterRange() {
     if (!_hasSel) return null;
+    final (int, int)? offPageSelection = _offPageSelection;
+    if (offPageSelection != null) return offPageSelection;
     final int s = _plainToChapter(_startBlock!, _startOff);
     final int e = _plainToChapter(_endBlock!, _endOff);
     return e > s ? (s, e) : null;
@@ -599,93 +608,35 @@ class _ReaderProseState extends State<ReaderProse> {
     );
   }
 
-  void _onLongPress(
-    int blockIndex,
-    ReaderBlock block,
-    Offset globalPos,
-    double indentWidth,
-  ) {
-    final RenderParagraph? rp = _para(blockIndex);
-    if (rp == null) return;
-    final Offset local = rp.globalToLocal(globalPos);
-    final double width = rp.size.width;
+  void _onLongPress(int blockIndex, ReaderBlock block) {
+    final int start = _minBase(blockIndex);
+    final int end = _plainForSpan(block).length;
+    if (end <= start) return;
 
-    // 用真实渲染段落重建行度量（RenderParagraph 无 computeLineMetrics）：
-    // 取整段选区盒、按 top 归并成行，保证与屏幕排版一致（Web 字体回退 / locale）。
-    final int fullLen = _plainForSpan(block, indentWidth).length;
-    final List<TextBox> allBoxes = rp.getBoxesForSelection(
-        TextSelection(baseOffset: 0, extentOffset: fullLen));
-    if (allBoxes.isEmpty) return;
-    final List<double> tops = <double>[];
-    final List<double> heights = <double>[];
-    for (final TextBox b in allBoxes) {
-      int line = -1;
-      for (int k = 0; k < tops.length; k++) {
-        if ((tops[k] - b.top).abs() < 1.0) {
-          line = k;
-          break;
-        }
-      }
-      final double h = b.bottom - b.top;
-      if (line < 0) {
-        tops.add(b.top);
-        heights.add(h);
-      } else if (h > heights[line]) {
-        heights[line] = h;
-      }
-    }
-    final List<int> order = List<int>.generate(tops.length, (int x) => x)
-      ..sort((int a, int b) => tops[a].compareTo(tops[b]));
-    final List<double> lineTop = <double>[for (final int j in order) tops[j]];
-    final List<double> lineH = <double>[for (final int j in order) heights[j]];
-    final int n = lineTop.length;
-    // 手指所在行。
-    int finger = n - 1;
-    for (int i = 0; i < n; i++) {
-      final double bottom =
-          (i + 1 < n) ? lineTop[i + 1] : (lineTop[i] + lineH[i]);
-      if (local.dy < bottom) {
-        finger = i;
-        break;
-      }
-    }
-    // 目标行范围：≤2 行选整段；≥3 行选手指行 ± 1（共 3 行）。
-    final int startLine;
-    final int endLine;
-    if (n <= 2) {
-      startLine = 0;
-      endLine = n - 1;
-    } else {
-      startLine = (finger - 1).clamp(0, n - 3);
-      endLine = startLine + 2;
-    }
-    final double midStart = lineTop[startLine] + lineH[startLine] / 2;
-    final double midEnd = lineTop[endLine] + lineH[endLine] / 2;
-    int startOff = rp.getPositionForOffset(Offset(-1, midStart)).offset;
-    final int endOff =
-        rp.getPositionForOffset(Offset(width + 4000, midEnd)).offset;
-    // 段首的缩进占位符（偏移 0）不应被选中/高亮——从第一个真实字符开始。
-    if (block.isParagraphStart && startOff == 0) startOff = 1;
-    if (endOff <= startOff) return;
-
-    final String plain = _plainForSpan(block, indentWidth);
-    final int s = startOff.clamp(0, plain.length);
-    final int e = endOff.clamp(0, plain.length);
-
+    final String? fullText =
+        widget.allowOffPageSelection ? block.splitParagraphText : null;
     setState(() {
-      _selIndentWidth = indentWidth;
       _startBlock = blockIndex;
-      _startOff = s;
+      _startOff = start;
       _endBlock = blockIndex;
-      _endOff = e;
-      _selText = _computeSelText();
+      _endOff = end;
+      _selText = fullText ?? _computeSelText();
+      if (fullText == null) {
+        _offPageSelection = null;
+      } else {
+        final int paragraphStart = _blockChapterStart(blockIndex) -
+            block.splitParagraphOffset +
+            _indentLen;
+        _offPageSelection = (paragraphStart, paragraphStart + fullText.length);
+      }
     });
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _showSelectionOverlay());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showSelectionOverlay();
+    });
   }
 
   /// 与 [_spanFor] 对齐的纯文本：段首前置一个占位符（对应缩进 WidgetSpan）。
-  String _plainForSpan(ReaderBlock block, double indentWidth) {
+  String _plainForSpan(ReaderBlock block) {
     if (!block.isParagraphStart) return block.text;
     final String body = block.text.replaceFirst(_leadingIndent, '');
     return '￼$body';
@@ -914,8 +865,7 @@ class _ReaderProseState extends State<ReaderProse> {
 
     final Offset local = hitRp.globalToLocal(biased);
     int off = hitRp.getPositionForOffset(local).offset;
-    final int len =
-        _plainForSpan(widget.page[hitBlock], _selIndentWidth).length;
+    final int len = _plainForSpan(widget.page[hitBlock]).length;
     off = off.clamp(_minBase(hitBlock), len);
 
     int sb = _startBlock!, so = _startOff, eb = _endBlock!, eo = _endOff;
@@ -935,7 +885,7 @@ class _ReaderProseState extends State<ReaderProse> {
       } else {
         eb = sb;
         eo = so + 1;
-        if (eo > _plainForSpan(widget.page[sb], _selIndentWidth).length) return;
+        if (eo > _plainForSpan(widget.page[sb]).length) return;
       }
     }
     setState(() {
@@ -943,6 +893,7 @@ class _ReaderProseState extends State<ReaderProse> {
       _startOff = so;
       _endBlock = eb;
       _endOff = eo;
+      _offPageSelection = null;
       _selText = _computeSelText();
     });
     _toolbar?.markNeedsBuild();
@@ -952,6 +903,8 @@ class _ReaderProseState extends State<ReaderProse> {
     final ReaderLabels labels = ReaderLabels.of(context);
     final ReaderSelectionScope? scope = ReaderSelectionScope.of(context);
     final ReaderUnderlineScope? uScope = ReaderUnderlineScope.of(context);
+    final ReaderSegmentScope? segments = ReaderSegmentScope.of(context);
+    final int paragraphIndex = widget.page[_startBlock!].paragraphIndex;
     // 复制 / 评论 / 查询 / 分享：插件不做任何内部处理（不写剪贴板、不弹输入框），
     // 仅把选中详情（章号 + 章标题 + 章内区间 + 文字）回调给业务方，由其自行处理。
     void act(ReaderTextAction action) {
@@ -1026,11 +979,18 @@ class _ReaderProseState extends State<ReaderProse> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            if (segments?.onParagraphTap != null && paragraphIndex >= 0)
+              item(Icons.forum_outlined, segments!.paragraphLabel, () {
+                _clearSelection();
+                segments.onParagraphTap!(widget.chapterIndex, paragraphIndex);
+              }),
             item(Icons.content_copy_rounded, labels.selectCopy,
                 () => act(ReaderTextAction.copy)),
             item(Icons.border_color_outlined, labels.selectHighlight,
                 onAddHighlight),
-            item(Icons.mode_comment_outlined, labels.selectComment,
+            item(
+                Icons.mode_comment_outlined,
+                scope?.commentLabel ?? labels.selectComment,
                 () => act(ReaderTextAction.comment)),
             if (hasOverlap)
               item(Icons.format_color_reset_outlined,
@@ -1210,17 +1170,50 @@ class _ReaderProseState extends State<ReaderProse> {
         : keyed;
 
     // 未启用选择时仍渲染已有划线，只是不响应长按。
-    if (!selectable) return content;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onLongPressStart: (LongPressStartDetails d) => _onLongPress(
-        i,
-        block,
-        d.globalPosition,
-        indentWidth,
-      ),
-      child: content,
+    final Widget selectableContent = selectable
+        ? GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onLongPress: () => _onLongPress(i, block),
+            child: content,
+          )
+        : content;
+    final void Function(int, int)? onParagraphTap = segScope?.onParagraphTap;
+    if (onParagraphTap == null) {
+      return selectableContent;
+    }
+    final int count = segScope!.paragraphCounts[widget.chapterIndex]
+            ?[block.paragraphIndex] ??
+        0;
+    return Stack(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(right: kReaderParagraphCommentWidth),
+          child: selectableContent,
+        ),
+        if (_config.showSegmentComments && count > 0 && block.isParagraphEnd)
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: kReaderParagraphCommentWidth,
+            child: Align(
+              alignment: Alignment.bottomRight,
+              child: Semantics(
+                button: true,
+                label: '${segScope.paragraphLabel} $count',
+                onTap: () =>
+                    onParagraphTap(widget.chapterIndex, block.paragraphIndex),
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () =>
+                      onParagraphTap(widget.chapterIndex, block.paragraphIndex),
+                  child: _badgePill(count),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

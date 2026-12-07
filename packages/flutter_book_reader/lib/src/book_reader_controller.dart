@@ -39,6 +39,13 @@ class BookReaderController extends ChangeNotifier {
   /// 全书章节数。
   int get chapterCount => _rc?.chapterCount ?? 0;
 
+  /// 已加载的章节正文。
+  String? chapterBody(int index) => _rc?.bodyOf(index);
+
+  /// 更新已显示的章节正文，并让阅读器重新分页。
+  void replaceChapterBody(int index, String body) =>
+      _rc?.replaceChapterBody(index, body);
+
   /// 当前章标题。
   String get currentChapterTitle => _rc?.currentChapterTitle ?? '';
 

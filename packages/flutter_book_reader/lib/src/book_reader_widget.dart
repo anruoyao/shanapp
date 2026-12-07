@@ -56,6 +56,10 @@ class BookReader extends StatefulWidget {
     this.onClose,
     this.onTextAction,
     this.onSegmentCommentTap,
+    this.paragraphCommentCounts = const <int, Map<int, int>>{},
+    this.onParagraphCommentTap,
+    this.paragraphCommentLabel = 'Paragraph comments',
+    this.localNoteLabel,
     this.commentsRefresh,
     this.controller,
     this.titlePageBuilder,
@@ -114,6 +118,15 @@ class BookReader extends StatefulWidget {
   /// 点击段落尾部「段评」数字角标的回调。插件只在段尾显示数字，点击后把段落信息
   /// [ReaderSegmentTap] 抛给业务方，由业务方自行弹出评论列表。为空时不显示角标。
   final ReaderSegmentTapCallback? onSegmentCommentTap;
+
+  /// 公开段评数，按章节下标及段落下标索引，独立于本地阅读笔记。
+  final Map<int, Map<int, int>> paragraphCommentCounts;
+
+  /// 公开段评入口，接收从 0 起的章节及段落下标。
+  final void Function(int chapterIndex, int paragraphIndex)?
+      onParagraphCommentTap;
+  final String paragraphCommentLabel;
+  final String? localNoteLabel;
 
   /// 评论刷新信号：业务方在外部新增/删除评论后触发它（如 `ValueNotifier<int>..value++`），
   /// 阅读器据此从 [commentStore] 重新拉取评论并刷新段尾角标 / 笔记。
@@ -520,6 +533,7 @@ class _BookReaderState extends State<BookReader>
     return ReaderSelectionScope(
       enabled: widget.enableTextSelection,
       onAction: widget.onTextAction,
+      commentLabel: widget.localNoteLabel,
       child: ReaderUnderlineScope(
         underlines: _underlines,
         onAdd: _addUnderline,
@@ -527,6 +541,9 @@ class _BookReaderState extends State<BookReader>
         child: ReaderSegmentScope(
           comments: _comments,
           onTap: widget.onSegmentCommentTap,
+          paragraphCounts: widget.paragraphCommentCounts,
+          onParagraphTap: widget.onParagraphCommentTap,
+          paragraphLabel: widget.paragraphCommentLabel,
           child: ReaderReadingScope(
             chapterIndex: _readCh,
             start: _readStart,
@@ -648,7 +665,11 @@ class _BookReaderState extends State<BookReader>
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final Size contentSize = Size(
-            constraints.maxWidth - kReaderPagePadding.horizontal,
+            constraints.maxWidth -
+                kReaderPagePadding.horizontal -
+                (widget.onParagraphCommentTap != null
+                    ? kReaderParagraphCommentWidth
+                    : 0),
             constraints.maxHeight -
                 kReaderPagePadding.vertical -
                 kReaderHeaderHeight -

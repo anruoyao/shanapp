@@ -7,8 +7,6 @@ import 'reader_controller_base.dart';
 
 /// 分页能力：把整章正文按当前排版切分为页，并在布局阶段维护当前章分页。
 mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
-  static final RegExp _leadingIndent = RegExp(r'^[　\s]+');
-
   /// 分页与渲染共用的正文样式（优先用实际渲染解析出的样式，回退到 config）。
   TextStyle get _bodyStyle => paintTextStyle ?? config.textStyle;
   TextStyle get _headingStyle => paintHeadingStyle ?? config.headingStyle;
@@ -23,19 +21,18 @@ mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
       // 章末组件的预留高度变化也要重排（末页可能需要另起一页）
       '|$chapterEndPageReserve';
 
-  /// 把整章正文拆成「干净」的段落：按换行切分、去掉数据自带的行首缩进、丢弃空行。
-  /// 缩进与段距一律由阅读器统一施加，避免排版耦合到数据。
-  List<String> _paragraphsOf(String body) => body
-      .split('\n')
-      .map((String l) => l.replaceFirst(_leadingIndent, '').trimRight())
-      .where((String l) => l.isNotEmpty)
-      .toList(growable: false);
-
   /// 整章按段落转成文本块（不分页，供纵向连续滚动模式渲染），排版与分页一致。
-  ReaderPage chapterBlocks(String body) => <ReaderBlock>[
-        for (final String p in _paragraphsOf(body))
-          ReaderBlock(text: config.indent + p, isParagraphStart: true),
-      ];
+  ReaderPage chapterBlocks(String body) {
+    final List<String> paragraphs = readerParagraphsOf(body);
+    return <ReaderBlock>[
+      for (int i = 0; i < paragraphs.length; i++)
+        ReaderBlock(
+          text: config.indent + paragraphs[i],
+          isParagraphStart: true,
+          paragraphIndex: i,
+        ),
+    ];
+  }
 
   /// 取某章分页结果；正文未加载时返回 null 并触发加载。
   List<ReaderPage>? pagesFor(int index) {
@@ -48,7 +45,7 @@ mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
     return pageCache.putIfAbsent(
       key,
       () => Paginator.paginate(
-        paragraphs: _paragraphsOf(body),
+        paragraphs: readerParagraphsOf(body),
         style: _bodyStyle,
         size: contentSize,
         textScaler: textScaler,

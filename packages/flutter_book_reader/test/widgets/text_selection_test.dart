@@ -39,6 +39,65 @@ void main() {
     expect(find.text(ReaderLabels.chinese.selectShare), findsOneWidget);
   });
 
+  testWidgets('长按多行段落选中段首到段尾', (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final String paragraph = '段落开头。${'完整段落内容。' * 13}段落结尾。';
+    final ReaderConfig config = ReaderConfig();
+    ReaderSelection? selection;
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(
+        source: _ParagraphSource(paragraph),
+        config: config,
+        labels: ReaderLabels.chinese,
+        onTextAction: (_, ReaderSelection value) => selection = value,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final Finder body = find.textContaining('段落开头', findRichText: true);
+    expect(tester.getSize(body).height, greaterThan(5 * config.fontSize));
+    await tester.longPress(body);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(ReaderLabels.chinese.selectCopy));
+    await tester.pumpAndSettle();
+
+    expect(selection?.text, paragraph);
+    expect(selection?.start, config.indent.length);
+    expect(selection?.end, config.indent.length + paragraph.length);
+  });
+
+  testWidgets('从续页长按的复制范围包含整段', (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final String paragraph = '段首。${'跨页正文。' * 180}段尾。';
+    final ReaderConfig config = ReaderConfig();
+    final BookReaderController controller = BookReaderController();
+    addTearDown(controller.dispose);
+    ReaderSelection? selection;
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(
+        source: _ParagraphSource(paragraph),
+        config: config,
+        controller: controller,
+        labels: ReaderLabels.chinese,
+        onTextAction: (_, ReaderSelection value) => selection = value,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(controller.pageCount, greaterThan(2));
+    controller.nextPage();
+    await tester.pumpAndSettle();
+
+    await longPressBody(tester);
+    await tester.tap(find.text(ReaderLabels.chinese.selectCopy));
+    await tester.pumpAndSettle();
+
+    expect(selection?.text, paragraph);
+    expect(selection?.start, config.indent.length);
+    expect(selection?.end, config.indent.length + paragraph.length);
+  });
+
   testWidgets('禁用选中时长按不弹工具条', (WidgetTester tester) async {
     await tester.pumpWidget(MaterialApp(
       home: BookReader(
@@ -217,4 +276,13 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(CustomPaint), findsWidgets);
   });
+}
+
+class _ParagraphSource extends FakeBookSource {
+  _ParagraphSource(this.paragraph) : super(chapters: 1);
+
+  final String paragraph;
+
+  @override
+  Future<String> loadChapterBody(int index) async => paragraph;
 }

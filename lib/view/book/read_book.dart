@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:book/common/app_log.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/entity/book.dart';
+import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_content_repository.dart';
+import 'package:book/platform/platform_paragraph_comments.dart';
 import 'package:book/reader/novel_content_repository.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/reader/reader_preferences.dart';
 import 'package:book/reader/sample_reader_content.dart';
 import 'package:book/store/providers.dart';
+import 'package:book/view/book/paragraph_comment_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_book_reader/flutter_book_reader.dart' as reader;
@@ -37,6 +41,15 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   final _controller = reader.BookReaderController();
   final _commentsRefresh = ValueNotifier<int>(0);
   final _comments = LocalReaderCommentStore();
+  final _api = PlatformApi.instance;
+  final _paragraphs = <int, List<PlatformParagraph>>{};
+  final _paragraphRequests = <int, Future<List<PlatformParagraph>>>{};
+  Map<int, Map<int, int>> _paragraphCounts = const {};
+  int? _lastParagraphChapter;
+  bool _commentSheetOpen = false;
+
+  bool get _supportsParagraphComments =>
+      widget.book.sourceUrl != SampleReaderContent.sourceUrl;
   late final reader.ReaderConfig _config;
   late final PlatformBookSource _source;
   late final PlatformReaderProgressStore _progress;
@@ -148,6 +161,154 @@ class _ReadBookState extends ConsumerState<ReadBook> {
       }
     } finally {
       _closing = false;
+    }
+  }
+
+  int? _platformChapterId(int chapter) {
+    final catalog = _source.chapters;
+    if (chapter < 0 || chapter >= catalog.length) return null;
+    return int.tryParse(catalog[chapter].url.trim());
+  }
+
+  void _onPositionChanged(reader.ReadingPosition position) {
+    final chapter = position.chapterIndex;
+    if (_lastParagraphChapter == chapter ||
+        _controller.chapterBody(chapter) == null) {
+      return;
+    }
+    final id = _platformChapterId(chapter);
+    if (id == null) return;
+    _lastParagraphChapter = chapter;
+    if (_paragraphs.containsKey(chapter)) return;
+    unawaited(
+      _loadParagraphs(chapter, id).then<void>(
+        (_) {},
+        onError: (Object error) {
+          AppLog.w('Reader', 'paragraph comments unavailable', error: error);
+        },
+      ),
+    );
+  }
+
+  Future<List<PlatformParagraph>> _loadParagraphs(int chapter, int chapterId) {
+    return _paragraphRequests.putIfAbsent(chapter, () async {
+      try {
+        final published = await _api.paragraphCommentSummary(chapterId);
+        final body = _controller.chapterBody(chapter);
+        final matches = body == null
+            ? const <PlatformParagraph>[]
+            : PlatformParagraph.match(body, published);
+        if (mounted && matches.isNotEmpty) {
+          _paragraphs[chapter] = matches;
+          _updateCounts(chapter, matches);
+        }
+        return matches;
+      } finally {
+        _paragraphRequests.remove(chapter);
+      }
+    });
+  }
+
+  void _updateCounts(int chapter, List<PlatformParagraph> paragraphs) {
+    final expired = _paragraphs.length > 12 ? _paragraphs.keys.first : null;
+    if (expired != null) _paragraphs.remove(expired);
+    setState(() {
+      _paragraphCounts = {
+        for (final entry in _paragraphCounts.entries)
+          if (entry.key != expired && entry.key != chapter)
+            entry.key: entry.value,
+        if (paragraphs.isNotEmpty)
+          chapter: {
+            for (var i = 0; i < paragraphs.length; i++)
+              if (paragraphs[i].count > 0) i: paragraphs[i].count,
+          },
+      };
+    });
+  }
+
+  Future<void> _openParagraphComments(int chapter, int index) async {
+    final id = _platformChapterId(chapter);
+    final body = _controller.chapterBody(chapter);
+    if (_commentSheetOpen || id == null || body == null) return;
+    final paragraphs = reader.readerParagraphsOf(body);
+    if (index < 0 || index >= paragraphs.length) return;
+
+    _commentSheetOpen = true;
+    _controller.stopAutoTurn();
+    try {
+      final readerTheme = _config.theme;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: readerTheme.panelColor,
+        isScrollControlled: true,
+        useSafeArea: true,
+        constraints: const BoxConstraints(maxWidth: 560),
+        builder: (context) => FractionallySizedBox(
+          heightFactor: 0.86,
+          child: Theme(
+            data: ThemeData(
+              fontFamily: _config.fontFamily,
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: readerTheme.accentColor,
+                brightness: readerTheme.isDark
+                    ? Brightness.dark
+                    : Brightness.light,
+              ),
+            ),
+            child: ParagraphCommentSheet(
+              api: _api,
+              chapterId: id,
+              quote: paragraphs[index],
+              resolveParagraph: () async {
+                final matches =
+                    _paragraphs[chapter] ?? await _loadParagraphs(chapter, id);
+                if (index >= matches.length) {
+                  throw PlatformApiException(409, publishedParagraphMismatch);
+                }
+                return matches[index];
+              },
+              onStale: () {
+                if (!mounted) return;
+                _paragraphs.remove(chapter);
+                _updateCounts(chapter, const []);
+              },
+              onRefreshChapter: _source.repository is PlatformContentRepository
+                  ? () async {
+                      final repo =
+                          _source.repository as PlatformContentRepository;
+                      final refreshed = await repo.refreshChapter(
+                        widget.book,
+                        _source.chapters[chapter],
+                      );
+                      if (!mounted) return;
+                      _controller.replaceChapterBody(chapter, refreshed);
+                      _lastParagraphChapter = null;
+                      _onPositionChanged(
+                        reader.ReadingPosition(
+                          chapterIndex: chapter,
+                          charOffset: 0,
+                        ),
+                      );
+                    }
+                  : null,
+              onPosted: () {
+                if (!mounted) return;
+                final matches = _paragraphs[chapter];
+                if (matches == null || index >= matches.length) return;
+                final paragraph = matches[index];
+                matches[index] = PlatformParagraph(
+                  paragraph.number,
+                  paragraph.hash,
+                  paragraph.count + 1,
+                );
+                _updateCounts(chapter, matches);
+              },
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _commentSheetOpen = false;
     }
   }
 
@@ -267,6 +428,15 @@ class _ReadBookState extends ConsumerState<ReadBook> {
               ).catchError((Object error) => _message('操作失败，请重试：$error')),
             );
           },
+          paragraphCommentCounts: _paragraphCounts,
+          paragraphCommentLabel: '段评',
+          localNoteLabel: '笔记',
+          onParagraphCommentTap: _supportsParagraphComments
+              ? _openParagraphComments
+              : null,
+          onPositionChanged: _supportsParagraphComments
+              ? _onPositionChanged
+              : null,
           onClose: () => unawaited(_close()),
         ),
       ),

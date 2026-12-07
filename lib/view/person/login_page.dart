@@ -9,7 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class Login extends ConsumerStatefulWidget {
-  const Login({super.key});
+  const Login({super.key, this.returnToCaller = false});
+
+  final bool returnToCaller;
 
   @override
   ConsumerState<Login> createState() => _LoginState();
@@ -21,7 +23,7 @@ class _LoginState extends ConsumerState<Login> {
   bool busy = false;
 
   Future<void> login(BuildContext context) async {
-    FocusScope.of(context).requestFocus(FocusNode());
+    FocusScope.of(context).unfocus();
     if (busy) return;
     final account = username.trim();
     if (account.isEmpty || pwd.isEmpty) {
@@ -43,7 +45,11 @@ class _LoginState extends ConsumerState<Login> {
       BotToast.showText(text: '登录成功');
       await ref.read(shelfModelProvider).refreshShelf();
       if (!context.mounted) return;
-      Navigator.of(context).popUntil(ModalRoute.withName('/'));
+      if (widget.returnToCaller) {
+        Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).popUntil(ModalRoute.withName('/'));
+      }
     } on PlatformApiException catch (e) {
       BotToast.showText(text: e.message);
     } catch (e) {

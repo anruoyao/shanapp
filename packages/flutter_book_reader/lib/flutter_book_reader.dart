@@ -19,7 +19,7 @@ export 'src/chapter_end.dart';
 export 'src/chapter_lock.dart';
 export 'src/bookmark/reader_bookmark_store.dart';
 export 'src/comment/reader_comment_store.dart';
-export 'src/paginator.dart' show Paginator;
+export 'src/paginator.dart' show Paginator, readerParagraphsOf;
 export 'src/progress/reader_progress_store.dart';
 export 'src/reader_config.dart' show ReaderConfig, FlipType;
 export 'src/reader_labels.dart' show ReaderLabels;

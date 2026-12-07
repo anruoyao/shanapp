@@ -6,6 +6,9 @@ class ReaderBlock {
     required this.text,
     required this.isParagraphStart,
     this.isParagraphEnd = true,
+    this.paragraphIndex = -1,
+    this.splitParagraphText,
+    this.splitParagraphOffset = 0,
   });
 
   /// 用于测量与渲染的文本（段落起始块已含首行缩进）。
@@ -16,6 +19,13 @@ class ReaderBlock {
 
   /// 是否为某段的结尾块（段评角标只画在段落真正结束处；跨页拆分时仅最后一片为 true）。
   final bool isParagraphEnd;
+
+  /// 整章正文中的段落下标，跨页分片共享同一下标。
+  final int paragraphIndex;
+
+  /// 跨页段落的完整文字（不含首行缩进）及本块在含缩进段落内的偏移。
+  final String? splitParagraphText;
+  final int splitParagraphOffset;
 
   int get length => text.length;
 }
@@ -47,8 +57,12 @@ class Paginator {
     if (size.width <= 0 || pageHeight <= 0 || paragraphs.isEmpty) {
       return <ReaderPage>[
         <ReaderBlock>[
-          for (final String p in paragraphs)
-            ReaderBlock(text: indent + p, isParagraphStart: true),
+          for (int i = 0; i < paragraphs.length; i++)
+            ReaderBlock(
+              text: indent + paragraphs[i],
+              isParagraphStart: true,
+              paragraphIndex: i,
+            ),
         ],
       ];
     }
@@ -69,8 +83,8 @@ class Paginator {
       }
     }
 
-    for (final String para in paragraphs) {
-      final String text = indent + para;
+    for (int i = 0; i < paragraphs.length; i++) {
+      final String text = indent + paragraphs[i];
       final TextPainter painter =
           _painter(text, style, textScaler, textAlign, strutStyle, locale)
             ..layout(maxWidth: size.width);
@@ -85,7 +99,11 @@ class Paginator {
       final double wholeGap = current.isNotEmpty ? paragraphSpacing : 0;
       final double wholeHeight = painter.height.ceilToDouble();
       if (used + wholeGap + wholeHeight <= pageHeight) {
-        current.add(ReaderBlock(text: text, isParagraphStart: true));
+        current.add(ReaderBlock(
+          text: text,
+          isParagraphStart: true,
+          paragraphIndex: i,
+        ));
         used += wholeGap + wholeHeight;
         painter.dispose();
         continue;
@@ -163,6 +181,9 @@ class Paginator {
             text: text.substring(startOffset, safeEnd),
             isParagraphStart: paragraphStart,
             isParagraphEnd: paragraphEnd,
+            paragraphIndex: i,
+            splitParagraphText: paragraphs[i],
+            splitParagraphOffset: startOffset,
           ),
         );
         used += gap + lastHeight;
@@ -245,3 +266,13 @@ class Paginator {
     return end;
   }
 }
+
+/// 将纯文本拆成阅读器实际渲染的非空段落。
+List<String> readerParagraphsOf(String body) => body
+    .split('\n')
+    .map((String line) =>
+        line.replaceFirst(_readerLeadingIndent, '').trimRight())
+    .where((String line) => line.isNotEmpty)
+    .toList(growable: false);
+
+final RegExp _readerLeadingIndent = RegExp(r'^[　\s]+');

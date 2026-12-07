@@ -71,7 +71,10 @@ class PlatformContentRepository implements NovelContentRepository {
   Future<String> loadChapter(Book book, ChapterTocEntry chapter) async {
     final cached = await _chapters.getChapterCache(chapter.id);
     if (cached.body.trim().isNotEmpty) return cached.body;
+    return refreshChapter(book, chapter);
+  }
 
+  Future<String> refreshChapter(Book book, ChapterTocEntry chapter) async {
     final chapterId = int.tryParse(chapter.url.trim());
     if (chapterId == null) {
       throw StateError('章节缺少有效 ID：${chapter.title}');

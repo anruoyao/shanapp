@@ -31,8 +31,8 @@ Widget buildReaderPage({
   // 章末组件只出现在本章最后一页；分页已为它预留高度（chapterEndReserve），
   // 末页放不下时分页器会另起一页，因此这里无需再判断空间。
   // 未解锁付费章只放行首页，读者到不了章末，故不显示章末组件。
-  final bool onLastPage =
-      pageIndex == pages.length - 1 && !controller.chapterLocked(chapterIndex);
+  final bool locked = controller.chapterLocked(chapterIndex);
+  final bool onLastPage = pageIndex == pages.length - 1 && !locked;
   final Widget? chapterEnd =
       (onLastPage && controller.chapterEndBuilder != null)
           ? controller.chapterEndBuilder!(
@@ -61,12 +61,11 @@ Widget buildReaderPage({
     pageStartOffset: controller.startOffsetOfPageIn(pages, pageIndex),
     leadingParagraphStart: controller.leadingParagraphStartIn(pages, pageIndex),
     chapterEnd: chapterEnd,
+    allowOffPageSelection: !locked,
   );
 
   // 未解锁付费章：首页底部叠加宿主提供的解锁块（其余页不会被展示，见 visiblePageCount）。
-  if (pageIndex == 0 &&
-      controller.chapterLocked(chapterIndex) &&
-      controller.chapterLockBuilder != null) {
+  if (pageIndex == 0 && locked && controller.chapterLockBuilder != null) {
     content = ReaderLockedPage(
       theme: theme,
       lockBlock: controller.chapterLockBuilder!(

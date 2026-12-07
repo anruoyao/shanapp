@@ -132,6 +132,20 @@ void main() {
       );
     });
 
+    test('跨页续片保持段落下标，和后续段落区分', () {
+      final List<ReaderPage> pages = Paginator.paginate(
+        paragraphs: <String>['长段落。' * 200, '第二段。'],
+        style: style,
+        size: const Size(300, 180),
+        indent: indent,
+      );
+      final List<ReaderBlock> blocks = pages.expand((page) => page).toList();
+      expect(blocks.length, greaterThan(2));
+      expect(blocks.take(blocks.length - 1).map((b) => b.paragraphIndex),
+          everyElement(0));
+      expect(blocks.last.paragraphIndex, 1);
+    });
+
     test('含 emoji（UTF-16 代理对）的段落不会被切成乱码', () {
       final List<ReaderPage> pages = Paginator.paginate(
         paragraphs: <String>['🌟星光灿烂的夜晚🌙' * 60],

@@ -1,6 +1,7 @@
 import 'package:book/common/app_log.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_paragraph_comments.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:dio/dio.dart';
 
@@ -17,6 +18,8 @@ class PlatformApiException implements Exception {
   @override
   String toString() => message.isEmpty ? '请求失败（$code）' : message;
 }
+
+const _paragraphCommentsRoute = 'chapter/paragraph-comments';
 
 /// 小说平台 App API 客户端。
 ///
@@ -136,6 +139,45 @@ class PlatformApi {
         platformMap(await _get('chapter', {'id': chapterId})),
       );
 
+  Future<List<PlatformParagraph>> paragraphCommentSummary(int chapterId) async {
+    final data = platformMap(
+      await _get(_paragraphCommentsRoute, {'chapter_id': chapterId}),
+    );
+    return platformMapList(
+      data['paragraphs'],
+    ).map(PlatformParagraph.fromJson).toList(growable: false);
+  }
+
+  Future<PlatformParagraphCommentPage> paragraphComments(
+    int chapterId,
+    PlatformParagraph paragraph, {
+    int? before,
+  }) async => PlatformParagraphCommentPage.fromJson(
+    platformMap(
+      await _get(_paragraphCommentsRoute, {
+        'chapter_id': chapterId,
+        'paragraph': paragraph.number,
+        'hash': paragraph.hash,
+        'before': ?before,
+      }),
+    ),
+  );
+
+  Future<PlatformParagraphComment> postParagraphComment(
+    int chapterId,
+    PlatformParagraph paragraph,
+    String text,
+  ) async => PlatformParagraphComment.fromJson(
+    platformMap(
+      await _post(_paragraphCommentsRoute, {
+        'chapter_id': chapterId,
+        'paragraph': paragraph.number,
+        'hash': paragraph.hash,
+        'text': text,
+      }),
+    ),
+  );
+
   /// 检查后台发布的最新 App 版本，无发布记录时返回 null。
   Future<PlatformAppVersion?> appVersion({required int versionCode}) async {
     final data = platformMap(
@@ -224,6 +266,11 @@ class PlatformApi {
       final map = Map<String, dynamic>.from(payload);
       final code = platformInt(map['code']);
       final message = platformStr(map['msg']);
+      if (code == 404 &&
+          route == _paragraphCommentsRoute &&
+          message == '接口不存在') {
+        throw PlatformApiException(code, '服务器暂未开放段落评论');
+      }
       if (code != 0) {
         throw PlatformApiException(
           code,
