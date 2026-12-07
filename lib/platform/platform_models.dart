@@ -37,6 +37,8 @@ class PlatformBook {
     this.tags = const [],
     this.visits = 0,
     this.subscribeCount = 0,
+    this.collectionCount = 0,
+    this.recommendationCount = 0,
   });
 
   factory PlatformBook.fromJson(Map<String, dynamic> json) => PlatformBook(
@@ -57,6 +59,8 @@ class PlatformBook {
     ],
     visits: platformInt(json['visits']),
     subscribeCount: platformInt(json['subscribe_count']),
+    collectionCount: platformInt(json['collection_count']),
+    recommendationCount: platformInt(json['recommendation_count']),
   );
 
   final int id;
@@ -72,6 +76,8 @@ class PlatformBook {
   final List<String> tags;
   final int visits;
   final int subscribeCount;
+  final int collectionCount;
+  final int recommendationCount;
 
   SearchItem toSearchItem() => SearchItem(
     id: PlatformConfig.bookKey(id),
@@ -116,6 +122,14 @@ class PlatformBookDetail {
     this.shelved = false,
     this.boughtFull = false,
     this.readChapterId = 0,
+    this.signed = false,
+    this.tags = const [],
+    this.authorTitle = '',
+    this.authorBio = '',
+    this.authorBookCount = 0,
+    this.authorBooks = const [],
+    this.editorName = '',
+    this.teamName = '',
   });
 
   factory PlatformBookDetail.fromJson(Map<String, dynamic> json) =>
@@ -135,6 +149,21 @@ class PlatformBookDetail {
         shelved: platformBool(json['shelved']),
         boughtFull: platformBool(json['bought_full']),
         readChapterId: platformInt(json['read_chapter_id']),
+        signed: platformBool(json['signed']),
+        tags: [
+          for (final tag
+              in (json['tags'] is List ? json['tags'] as List : const []))
+            platformStr(tag),
+        ],
+        authorTitle: platformStr(json['author_title']),
+        authorBio: platformStr(json['author_bio']),
+        authorBookCount: platformInt(json['author_book_count']),
+        authorBooks: [
+          for (final item in platformMapList(json['author_books']))
+            PlatformBook.fromJson(item),
+        ],
+        editorName: platformStr(json['editor_name']),
+        teamName: platformStr(json['team_name']),
       );
 
   final PlatformBook book;
@@ -148,6 +177,14 @@ class PlatformBookDetail {
   final bool shelved;
   final bool boughtFull;
   final int readChapterId;
+  final bool signed;
+  final List<String> tags;
+  final String authorTitle;
+  final String authorBio;
+  final int authorBookCount;
+  final List<PlatformBook> authorBooks;
+  final String editorName;
+  final String teamName;
 
   BookInfo toBookInfo() => BookInfo(
     id: PlatformConfig.bookKey(book.id),
@@ -160,6 +197,20 @@ class PlatformBookDetail {
     latestChapter: latestChapter?.title ?? '',
     updatedAt: book.updateTime,
     ratingCount: book.visits,
+    words: book.words,
+    subscribeCount: book.subscribeCount,
+    collectionCount: book.collectionCount,
+    recommendationCount: book.recommendationCount,
+    chapterCount: chapterCount,
+    paidBook: paidBook,
+    signed: signed,
+    tags: tags.isEmpty ? book.tags : tags,
+    authorTitle: authorTitle,
+    authorBio: authorBio,
+    authorBookCount: authorBookCount,
+    editorName: editorName,
+    teamName: teamName,
+    relatedBooks: authorBooks.map((item) => item.toBook()).toList(),
     sourceUrl: PlatformConfig.sourceUrl,
     bookUrl: '${book.id}',
     originName: PlatformConfig.sourceName,
@@ -188,12 +239,15 @@ class PlatformChapterRef {
 
 /// 书城首页。
 class PlatformHome {
-  PlatformHome({
+  const PlatformHome({
     this.channel = 'boy',
     this.categories = const [],
     this.categoryBooks = const [],
     this.banners = const [],
     this.bestsellers = const [],
+    this.trend = const [],
+    this.recommendations = const {},
+    this.newBooks = const [],
     this.latest = const [],
   });
 
@@ -207,18 +261,12 @@ class PlatformHome {
       for (final item in platformMapList(json['category_books']))
         PlatformCategoryShelf.fromJson(item),
     ],
-    banners: [
-      for (final item in platformMapList(json['banners']))
-        PlatformBook.fromJson(item),
-    ],
-    bestsellers: [
-      for (final item in platformMapList(json['bestsellers']))
-        PlatformBook.fromJson(item),
-    ],
-    latest: [
-      for (final item in platformMapList(json['latest']))
-        PlatformBook.fromJson(item),
-    ],
+    banners: _bookCards(json['banners']),
+    bestsellers: _bookCards(json['bestsellers']),
+    trend: _bookCards(json['trend']),
+    recommendations: _bookShelves(json['recommendations']),
+    newBooks: _bookCards(json['new_books']),
+    latest: _bookCards(json['latest']),
   );
 
   final String channel;
@@ -226,8 +274,29 @@ class PlatformHome {
   final List<PlatformCategoryShelf> categoryBooks;
   final List<PlatformBook> banners;
   final List<PlatformBook> bestsellers;
+  final List<PlatformBook> trend;
+  final Map<String, List<PlatformBook>> recommendations;
+  final List<PlatformBook> newBooks;
   final List<PlatformBook> latest;
 }
+
+class PlatformCategoryStore {
+  const PlatformCategoryStore({this.shelves = const {}});
+
+  factory PlatformCategoryStore.fromJson(Map<String, dynamic> json) =>
+      PlatformCategoryStore(shelves: _bookShelves(json['shelves']));
+
+  final Map<String, List<PlatformBook>> shelves;
+}
+
+List<PlatformBook> _bookCards(Object? value) => [
+  for (final item in platformMapList(value)) PlatformBook.fromJson(item),
+];
+
+Map<String, List<PlatformBook>> _bookShelves(Object? value) => {
+  for (final entry in platformMap(value).entries)
+    entry.key: _bookCards(entry.value),
+};
 
 /// 首页「分类强推」分组。
 class PlatformCategoryShelf {

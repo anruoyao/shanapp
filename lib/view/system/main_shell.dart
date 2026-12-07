@@ -70,7 +70,7 @@ class _MainShellState extends State<MainShell> {
       body: IndexedStack(
         index: _index,
         children: [
-          const HomePage(),
+          HomePage(active: _index == 0),
           BookShelf(),
           // 发现页保留给后续广场论坛，本次不渲染。
           const SizedBox.shrink(),

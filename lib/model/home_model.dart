@@ -2,68 +2,49 @@ import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:flutter/foundation.dart';
 
-/// 首页数据：轮播、畅销、分类精选、榜单、新书与最近更新。
+/// 首页频道和 WAP 推荐位。
 class HomeModel with ChangeNotifier {
   HomeModel({PlatformApi? api}) : _api = api ?? PlatformApi.instance;
 
   final PlatformApi _api;
+  bool _disposed = false;
 
   String channel = 'boy';
   bool loading = false;
-  bool bootstrapped = false;
   String? error;
-
-  List<PlatformBook> banners = [];
-  List<PlatformBook> bestsellers = [];
-  List<PlatformBook> latest = [];
-  List<PlatformCategoryShelf> categoryShelves = [];
-  List<PlatformBook> hotRank = [];
-  List<PlatformBook> newBooks = [];
+  PlatformHome? home;
 
   Future<void> ensureLoaded() async {
-    if (bootstrapped) return;
-    await load();
+    if (home == null) await load();
   }
 
   Future<void> switchChannel(String value) async {
     if (value == channel || loading) return;
     channel = value;
-    bootstrapped = false;
+    home = null;
     await load();
   }
 
   Future<void> load() async {
-    if (loading) return;
+    if (loading || _disposed) return;
     loading = true;
     error = null;
     notifyListeners();
     try {
-      final home = await _api.home(channel: channel);
-      banners = home.banners;
-      bestsellers = home.bestsellers;
-      latest = home.latest;
-      categoryShelves =
-          home.categoryBooks.where((shelf) => shelf.books.isNotEmpty).toList();
-
-      // 榜单失败不影响首页主体展示。
-      final ranks = await Future.wait([
-        _api
-            .rank(type: 'sale', period: 'week', channel: channel)
-            .catchError((Object _) => <PlatformBook>[]),
-        _api
-            .rank(type: 'new', period: 'month', channel: channel)
-            .catchError((Object _) => <PlatformBook>[]),
-      ]);
-      hotRank = ranks[0];
-      newBooks = ranks[1];
-      bootstrapped = true;
+      home = await _api.home(channel: channel);
     } on PlatformApiException catch (e) {
       error = e.message;
     } catch (e) {
       error = '加载首页失败：$e';
     } finally {
       loading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

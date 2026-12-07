@@ -19,6 +19,19 @@ class BookInfo {
   double rating;
   int ratingCount;
   List<Book> relatedBooks;
+  int words;
+  int subscribeCount;
+  int collectionCount;
+  int recommendationCount;
+  int chapterCount;
+  bool paidBook;
+  bool signed;
+  List<String> tags;
+  String authorTitle;
+  String authorBio;
+  int authorBookCount;
+  String editorName;
+  String teamName;
 
   @JsonKey(defaultValue: '')
   String sourceUrl;
@@ -47,6 +60,19 @@ class BookInfo {
     this.rating = 0,
     this.ratingCount = 0,
     this.relatedBooks = const [],
+    this.words = 0,
+    this.subscribeCount = 0,
+    this.collectionCount = 0,
+    this.recommendationCount = 0,
+    this.chapterCount = 0,
+    this.paidBook = false,
+    this.signed = false,
+    this.tags = const [],
+    this.authorTitle = '',
+    this.authorBio = '',
+    this.authorBookCount = 0,
+    this.editorName = '',
+    this.teamName = '',
     this.sourceUrl = '',
     this.bookUrl = '',
     this.originName = '',
@@ -54,19 +80,32 @@ class BookInfo {
   });
 
   BookInfo.id(this.id, this.name, this.coverUrl)
-      : author = '',
-        category = '',
-        description = '',
-        status = '',
-        latestChapter = '',
-        updatedAt = '',
-        rating = 0,
-        ratingCount = 0,
-        relatedBooks = const [],
-        sourceUrl = '',
-        bookUrl = '',
-        originName = '',
-        tocUrl = '';
+    : author = '',
+      category = '',
+      description = '',
+      status = '',
+      latestChapter = '',
+      updatedAt = '',
+      rating = 0,
+      ratingCount = 0,
+      relatedBooks = const [],
+      words = 0,
+      subscribeCount = 0,
+      collectionCount = 0,
+      recommendationCount = 0,
+      chapterCount = 0,
+      paidBook = false,
+      signed = false,
+      tags = const [],
+      authorTitle = '',
+      authorBio = '',
+      authorBookCount = 0,
+      editorName = '',
+      teamName = '',
+      sourceUrl = '',
+      bookUrl = '',
+      originName = '',
+      tocUrl = '';
 
   Book toBook() {
     return Book(

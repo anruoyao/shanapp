@@ -7,8 +7,8 @@ import 'package:book/widgets/pressable.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-/// 通用平台书单页：榜单、分类、最近更新等共用一个分页列表。
-class PlatformBookListPage extends StatefulWidget {
+/// 通用平台书单页：榜单、推荐书单与最近更新。
+class PlatformBookListPage extends StatelessWidget {
   const PlatformBookListPage({
     required this.title,
     required this.loadPage,
@@ -18,18 +18,43 @@ class PlatformBookListPage extends StatefulWidget {
 
   final String title;
   final Future<PlatformBookPage> Function(int page) loadPage;
-
-  /// 显示 1/2/3 名次序号（榜单场景）。
   final bool showRank;
 
   @override
-  State<PlatformBookListPage> createState() => _PlatformBookListPageState();
+  Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
+    return Scaffold(
+      backgroundColor: p.canvas,
+      appBar: AppBar(backgroundColor: p.sheet, title: Text(title)),
+      body: SafeArea(
+        top: false,
+        child: PlatformBookList(loadPage: loadPage, showRank: showRank),
+      ),
+    );
+  }
 }
 
-class _PlatformBookListPageState extends State<PlatformBookListPage> {
+class PlatformBookList extends StatefulWidget {
+  const PlatformBookList({
+    required this.loadPage,
+    this.showRank = false,
+    this.showTotal = false,
+    super.key,
+  });
+
+  final Future<PlatformBookPage> Function(int page) loadPage;
+  final bool showRank;
+  final bool showTotal;
+
+  @override
+  State<PlatformBookList> createState() => _PlatformBookListState();
+}
+
+class _PlatformBookListState extends State<PlatformBookList> {
   final _scroll = ScrollController();
   final List<PlatformBook> _books = [];
   int _page = 1;
+  int? _total;
   bool _loading = false;
   bool _noMore = false;
   String? _error;
@@ -49,7 +74,8 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
   }
 
   void _onScroll() {
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 240) {
+    if (_error == null &&
+        _scroll.position.pixels >= _scroll.position.maxScrollExtent - 240) {
       _load();
     }
   }
@@ -60,6 +86,7 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
     if (refresh) {
       _page = 1;
       _books.clear();
+      _total = null;
       _noMore = false;
     }
     setState(() {
@@ -70,8 +97,12 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
       final result = await widget.loadPage(_page);
       if (!mounted) return;
       setState(() {
-        _books.addAll(result.list);
-        _noMore = result.list.isEmpty || result.page >= result.pages;
+        _total = result.total;
+        _noMore =
+            result.list.isEmpty ||
+            result.page >= result.pages ||
+            result.page < _page;
+        if (result.page >= _page) _books.addAll(result.list);
         _page += 1;
       });
     } on PlatformApiException catch (e) {
@@ -86,20 +117,30 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: p.canvas,
-      appBar: AppBar(
-        backgroundColor: p.sheet,
-        title: Text(widget.title),
-      ),
-      body: p.dark
-          ? _listView(p)
-          : RefreshIndicator(
-              onRefresh: () => _load(refresh: true),
-              color: p.accent,
-              backgroundColor: p.sheet,
-              child: _books.isEmpty ? _emptyView(p) : _listView(p),
+    return Column(
+      children: [
+        if (widget.showTotal)
+          Container(
+            color: p.sheet,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Text('全部作品', style: TextStyle(fontSize: 16, color: p.ink)),
+                const Spacer(),
+                if (_total != null)
+                  Text('共$_total部', style: TextStyle(color: p.inkSecondary)),
+              ],
             ),
+          ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: () => _load(refresh: true),
+            color: p.accent,
+            backgroundColor: p.sheet,
+            child: _books.isEmpty ? _emptyView(p) : _listView(p),
+          ),
+        ),
+      ],
     );
   }
 
@@ -137,20 +178,19 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.zero,
-        itemCount: _books.length + (_loading || _noMore ? 1 : 0),
+        itemCount: _books.length + 1,
         itemBuilder: (context, index) {
-          if (index >= _books.length) {
+          if (index == _books.length) {
             return SizedBox(
               height: 56,
               child: Center(
                 child: _loading
                     ? const CupertinoActivityIndicator()
-                    : Text(
-                        '没有更多了',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: p.inkTertiary,
-                        ),
+                    : _noMore
+                    ? Text('没有更多了', style: TextStyle(color: p.inkTertiary))
+                    : TextButton(
+                        onPressed: _load,
+                        child: Text(_error == null ? '加载更多' : '加载失败，重试'),
                       ),
               ),
             );
@@ -158,15 +198,11 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
           final book = _books[index];
           return Container(
             decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: p.hairline, width: 0.5),
-              ),
+              border: Border(bottom: BorderSide(color: p.hairline, width: 0.5)),
             ),
-            child: _BookRow(
+            child: PlatformBookListRow(
               book: book,
               rank: widget.showRank ? index + 1 : null,
-              palette: p,
-              onTap: () => openPlatformBookDetail(context, book.id),
             ),
           );
         },
@@ -175,29 +211,25 @@ class _PlatformBookListPageState extends State<PlatformBookListPage> {
   }
 }
 
-class _BookRow extends StatelessWidget {
-  const _BookRow({
-    required this.book,
-    required this.palette,
-    required this.onTap,
-    this.rank,
-  });
+class PlatformBookListRow extends StatelessWidget {
+  const PlatformBookListRow({required this.book, this.rank, super.key});
 
   final PlatformBook book;
   final int? rank;
-  final AppPalette palette;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
+    final p = AppPalette.of(context);
     final meta = [
       book.author,
       if (book.category.isNotEmpty) book.category,
-      if (book.words > 0) '${(book.words / 10000).toStringAsFixed(1)}万字',
+      if (book.words >= 10000)
+        '${(book.words / 10000).toStringAsFixed(1)}万字'
+      else if (book.words > 0)
+        '${book.words}字',
     ].where((value) => value.isNotEmpty).join(' · ');
     return Pressable(
-      onTap: onTap,
+      onTap: () => openPlatformBookDetail(context, book.id),
       scale: 0.99,
       haptic: false,
       child: Padding(
@@ -215,9 +247,7 @@ class _BookRow extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: rank! <= 3
-                          ? p.sectionAccent
-                          : p.inkTertiary,
+                      color: rank! <= 3 ? p.sectionAccent : p.inkTertiary,
                     ),
                   ),
                 ),
@@ -259,24 +289,34 @@ class _BookRow extends StatelessWidget {
                       color: p.inkTertiary,
                     ),
                   ),
-                  if (book.state.isNotEmpty) ...[
+                  if (book.state.isNotEmpty || book.tags.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.fill,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                      child: Text(
-                        book.state,
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: p.inkSecondary,
-                        ),
-                      ),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final label in [
+                          if (book.state.isNotEmpty) book.state,
+                          if (book.tags.isNotEmpty) book.tags.first,
+                        ])
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.fill,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: p.inkSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ],

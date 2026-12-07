@@ -52,6 +52,11 @@ class PlatformApi {
     ];
   }
 
+  Future<PlatformCategoryStore> categoryStore(int categoryId) async =>
+      PlatformCategoryStore.fromJson(
+        platformMap(await _get('category/store', {'category_id': categoryId})),
+      );
+
   Future<PlatformBookPage> books({
     int categoryId = 0,
     String sort = 'update',
@@ -73,12 +78,14 @@ class PlatformApi {
     String period = 'week',
     String channel = '',
     int categoryId = 0,
+    bool signedOnly = false,
   }) async {
     final data = platformMap(
       await _get('rank', {
         'type': type,
         'period': period,
         if (channel.isNotEmpty) 'channel': channel,
+        if (signedOnly) 'signed': 1,
         'category_id': categoryId,
       }),
     );

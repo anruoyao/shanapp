@@ -3,606 +3,454 @@ import 'package:book/common/pic_widget.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_navigation.dart';
-import 'package:book/route/routes.dart';
-import 'package:book/widgets/pressable.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:book/view/book/platform_book_list_page.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// 分类页：对齐 WAP 的左侧频道栏 + 右侧筛选与书单。
+/// WAP 分类目录：左侧频道，右侧分类封面与作品数。
 class CategoryPage extends StatefulWidget {
-  const CategoryPage({super.key});
+  const CategoryPage({this.initialChannel = 'boy', this.api, super.key});
+
+  final String initialChannel;
+  final PlatformApi? api;
 
   @override
   State<CategoryPage> createState() => _CategoryPageState();
 }
 
 class _CategoryPageState extends State<CategoryPage> {
-  final PlatformApi _api = PlatformApi.instance;
-  final ScrollController _scroll = ScrollController();
-
-  List<PlatformCategory> _categories = [];
-  int _categoryId = 0;
-  String _sort = 'hot';
-  String _state = 'all';
-
-  final List<PlatformBook> _books = [];
-  int _page = 1;
-  bool _loading = false;
-  bool _noMore = false;
-  bool _loadingCategories = true;
-  String? _error;
-  String? _categoryError;
-
-  /// 切换分类 / 筛选时丢弃旧请求结果。
-  int _gen = 0;
-
-  static const _sorts = [
-    ('hot', '人气'),
-    ('update', '更新'),
-    ('new', '新书'),
-    ('words', '字数'),
-  ];
-  static const _states = [
-    ('all', '全部'),
-    ('serial', '连载'),
-    ('finished', '完结'),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _scroll.addListener(_onScroll);
-    _bootstrap();
-  }
-
-  @override
-  void dispose() {
-    _scroll.removeListener(_onScroll);
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _onScroll() {
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 200) {
-      _loadMore();
-    }
-  }
-
-  Future<void> _bootstrap() async {
-    setState(() {
-      _loadingCategories = true;
-      _categoryError = null;
-    });
-    try {
-      final list = await _api.categories();
-      if (!mounted) return;
-      setState(() {
-        _categories = list;
-        _categoryId = list.isEmpty ? 0 : list.first.id;
-        _loadingCategories = false;
-      });
-      if (_categoryId != 0) await _reload();
-    } on PlatformApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingCategories = false;
-        _categoryError = e.message;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingCategories = false;
-        _categoryError = '加载分类失败：$e';
-      });
-    }
-  }
-
-  Future<void> _reload() async {
-    final gen = ++_gen;
-    setState(() {
-      _loading = true;
-      _error = null;
-      _books.clear();
-      _page = 1;
-      _noMore = false;
-    });
-    try {
-      final result = await _api.books(
-        categoryId: _categoryId,
-        sort: _sort,
-        state: _state,
-        page: 1,
-      );
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        _books.addAll(result.list);
-        _page = 2;
-        _noMore = result.list.isEmpty || result.page >= result.pages;
-        _loading = false;
-      });
-    } on PlatformApiException catch (e) {
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        _loading = false;
-        _noMore = true;
-        _error = e.message;
-      });
-    } catch (e) {
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        _loading = false;
-        _noMore = true;
-        _error = '加载失败：$e';
-      });
-    }
-  }
-
-  Future<void> _loadMore() async {
-    if (_loading || _noMore) return;
-    final gen = _gen;
-    setState(() => _loading = true);
-    try {
-      final result = await _api.books(
-        categoryId: _categoryId,
-        sort: _sort,
-        state: _state,
-        page: _page,
-      );
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        _books.addAll(result.list);
-        _page += 1;
-        _noMore = result.list.isEmpty || result.page >= result.pages;
-        _loading = false;
-      });
-    } on PlatformApiException {
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        _loading = false;
-        _noMore = true;
-      });
-    } catch (_) {
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        _loading = false;
-        _noMore = true;
-      });
-    }
-  }
-
-  void _selectCategory(PlatformCategory category) {
-    if (category.id == _categoryId) return;
-    setState(() => _categoryId = category.id);
-    _reload();
-  }
-
-  void _selectSort(String sort) {
-    if (sort == _sort) return;
-    setState(() => _sort = sort);
-    _reload();
-  }
-
-  void _selectState(String state) {
-    if (state == _state) return;
-    setState(() => _state = state);
-    _reload();
-  }
-
-  PlatformCategory? get _activeCategory {
-    for (final category in _categories) {
-      if (category.id == _categoryId) return category;
-    }
-    return null;
-  }
+  late final PlatformApi _api = widget.api ?? PlatformApi.instance;
+  late String _channel = widget.initialChannel == 'girl' ? 'girl' : 'boy';
+  late Future<List<PlatformCategory>> _categories = _api.categories();
 
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
     return Scaffold(
-      backgroundColor: p.canvas,
-      appBar: AppBar(
-        backgroundColor: p.sheet,
-        title: const Text('分类'),
-        actions: [
-          IconButton(
-            tooltip: '搜索',
-            icon: const Icon(CupertinoIcons.search, size: 21),
-            onPressed: () => Routes.navigateTo(context, Routes.search, params: {
-              'type': 'book',
-              'name': '',
-            }),
-          ),
-        ],
-      ),
-      body: _loadingCategories
-          ? Center(
-              child: CupertinoActivityIndicator(radius: 14, color: p.accent),
-            )
-          : _categoryError != null
-          ? _CategoryError(message: _categoryError!, onRetry: _bootstrap)
-          : Row(
-              children: [
-                _CategoryRail(
-                  categories: _categories,
-                  activeId: _categoryId,
-                  palette: p,
-                  onSelected: _selectCategory,
-                ),
-                Expanded(
-                  child: Column(
-                    children: [
-                      _CategoryHeader(category: _activeCategory, palette: p),
-                      _FilterBar(
-                        sort: _sort,
-                        state: _state,
-                        palette: p,
-                        onSort: _selectSort,
-                        onState: _selectState,
-                      ),
-                      Expanded(child: _buildBookList(p)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildBookList(AppPalette p) {
-    if (_loading && _books.isEmpty) {
-      return Center(
-        child: CupertinoActivityIndicator(radius: 14, color: p.accent),
-      );
-    }
-    if (_books.isEmpty) {
-      return ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          const SizedBox(height: 120),
-          Center(
-            child: Text(
-              _error ?? '该分类暂无作品',
-              style: TextStyle(fontSize: 13, color: p.inkSecondary),
-            ),
-          ),
-          if (_error != null)
-            Center(
-              child: TextButton(
-                onPressed: _reload,
-                child: const Text('重试'),
-              ),
-            ),
-        ],
-      );
-    }
-    return ListView.builder(
-      controller: _scroll,
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      itemExtent: 106,
-      itemCount: _books.length + (_loading || _noMore ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= _books.length) {
-          return Center(
-            child: _loading
-                ? const CupertinoActivityIndicator()
-                : Text(
-                    '没有更多了',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: p.inkTertiary,
-                    ),
-                  ),
-          );
-        }
-        final book = _books[index];
-        return Container(
-          color: p.sheet,
-          child: Column(
-            children: [
-              Expanded(
-                child: _CategoryBookRow(
-                  book: book,
-                  palette: p,
-                  onTap: () => openPlatformBookDetail(context, book.id),
-                ),
-              ),
-              Divider(height: 0.5, thickness: 0.5, color: p.hairline),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Left category rail
-// ---------------------------------------------------------------------------
-
-class _CategoryRail extends StatelessWidget {
-  const _CategoryRail({
-    required this.categories,
-    required this.activeId,
-    required this.palette,
-    required this.onSelected,
-  });
-
-  final List<PlatformCategory> categories;
-  final int activeId;
-  final AppPalette palette;
-  final ValueChanged<PlatformCategory> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Container(
-      width: 88,
-      color: p.dark ? p.canvas : const Color(0xFFF6F7F9),
-      child: ListView.builder(
-        padding: EdgeInsets.zero,
-        itemCount: categories.length,
-        itemBuilder: (context, index) {
-          final category = categories[index];
-          final selected = category.id == activeId;
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onSelected(category),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              height: 52,
+      backgroundColor: p.sheet,
+      appBar: AppBar(backgroundColor: p.sheet, title: const Text('分类')),
+      body: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            Container(
+              width: 84,
               decoration: BoxDecoration(
-                color: selected ? p.sheet : Colors.transparent,
+                border: Border(right: BorderSide(color: p.hairline)),
               ),
-              alignment: Alignment.center,
-              child: Text(
-                category.name,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.3,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? p.sectionAccent : p.inkSecondary,
-                ),
+              child: ListView(
+                children: [
+                  for (final (channel, label) in [
+                    ('boy', '男生'),
+                    ('girl', '女生'),
+                  ])
+                    TextButton(
+                      onPressed: () => setState(() => _channel = channel),
+                      style: TextButton.styleFrom(
+                        foregroundColor: channel == _channel ? p.accent : p.ink,
+                        minimumSize: const Size.fromHeight(49),
+                      ),
+                      child: Text(label),
+                    ),
+                  TextButton(
+                    onPressed: () => _openCategoryRank(context, _api),
+                    style: TextButton.styleFrom(
+                      foregroundColor: p.ink,
+                      minimumSize: const Size.fromHeight(49),
+                    ),
+                    child: const Text('荣誉殿堂'),
+                  ),
+                ],
               ),
             ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Right header + filters
-// ---------------------------------------------------------------------------
-
-class _CategoryHeader extends StatelessWidget {
-  const _CategoryHeader({required this.category, required this.palette});
-
-  final PlatformCategory? category;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-      child: Row(
-        children: [
-          Text(
-            category?.name ?? '全部',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: p.ink,
+            Expanded(
+              child: FutureBuilder(
+                future: _categories,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return _CategoryLoadError(
+                      error: snapshot.error!,
+                      onRetry: () =>
+                          setState(() => _categories = _api.categories()),
+                    );
+                  }
+                  final items = snapshot.requireData
+                      .where((item) => item.channel == _channel)
+                      .toList();
+                  return _directory(items, p);
+                },
+              ),
             ),
-          ),
-          const Spacer(),
-          if ((category?.bookCount ?? 0) > 0)
-            Text(
-              '共 ${category!.bookCount} 本',
-              style: TextStyle(fontSize: 11, color: p.inkTertiary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _directory(List<PlatformCategory> items, AppPalette p) {
+    final total = items.fold(0, (sum, item) => sum + item.bookCount);
+    final number = NumberFormat.decimalPattern('zh_CN');
+    return CustomScrollView(
+      key: PageStorageKey('category-directory-$_channel'),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+            child: Text(
+              '共${number.format(total)}部',
+              style: TextStyle(color: p.inkSecondary, fontSize: 12),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FilterBar extends StatelessWidget {
-  const _FilterBar({
-    required this.sort,
-    required this.state,
-    required this.palette,
-    required this.onSort,
-    required this.onState,
-  });
-
-  final String sort;
-  final String state;
-  final AppPalette palette;
-  final ValueChanged<String> onSort;
-  final ValueChanged<String> onState;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _FilterRow(
-            label: '排序',
-            options: _CategoryPageState._sorts,
-            active: sort,
-            palette: p,
-            onSelected: onSort,
-          ),
-          const SizedBox(height: 6),
-          _FilterRow(
-            label: '状态',
-            options: _CategoryPageState._states,
-            active: state,
-            palette: p,
-            onSelected: onState,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FilterRow extends StatelessWidget {
-  const _FilterRow({
-    required this.label,
-    required this.options,
-    required this.active,
-    required this.palette,
-    required this.onSelected,
-  });
-
-  final String label;
-  final List<(String, String)> options;
-  final String active;
-  final AppPalette palette;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Row(
-      children: [
-        SizedBox(
-          width: 28,
-          child: Text(
-            label,
-            style: TextStyle(fontSize: 11, color: p.inkTertiary),
           ),
         ),
-        Expanded(
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final option in options)
-                GestureDetector(
-                  onTap: () => onSelected(option.$1),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: option.$1 == active ? p.accentSoft : p.fill,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Text(
-                      option.$2,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: option.$1 == active
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: option.$1 == active
-                            ? p.accent
-                            : p.inkSecondary,
-                      ),
-                    ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: MediaQuery.sizeOf(context).width >= 500 ? 3 : 2,
+              mainAxisExtent: 56,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 10,
+            ),
+            itemCount: items.length,
+            itemBuilder: (context, index) {
+              final item = items[index];
+              return InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        _CategoryStorePage(category: item, api: _api),
                   ),
                 ),
-            ],
+                child: _SmallCoverTile(
+                  cover: item.cover,
+                  title: item.name,
+                  caption: '${number.format(item.bookCount)}部',
+                  coverWidth: 36,
+                ),
+              );
+            },
           ),
         ),
+        if (total == 0)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text('这个频道暂无作品', style: TextStyle(color: p.inkSecondary)),
+            ),
+          ),
       ],
     );
   }
 }
 
-// ---------------------------------------------------------------------------
-// Compact book row
-// ---------------------------------------------------------------------------
+class _CategoryStorePage extends StatefulWidget {
+  const _CategoryStorePage({required this.category, required this.api});
 
-class _CategoryBookRow extends StatelessWidget {
-  const _CategoryBookRow({
-    required this.book,
-    required this.palette,
-    required this.onTap,
-  });
+  final PlatformCategory category;
+  final PlatformApi api;
 
-  final PlatformBook book;
-  final AppPalette palette;
-  final VoidCallback onTap;
+  @override
+  State<_CategoryStorePage> createState() => _CategoryStorePageState();
+}
+
+class _CategoryStorePageState extends State<_CategoryStorePage> {
+  late Future<PlatformCategoryStore> _store = widget.api.categoryStore(
+    widget.category.id,
+  );
+
+  static const _sections = [
+    ('hot', '热门推荐', 4),
+    ('serial', '连载推荐', 3),
+    ('editor', '编辑推荐', 3),
+    ('new', '新书入库', 3),
+  ];
+
+  void _openWorks({String state = 'all'}) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CategoryWorksPage(
+          categoryId: widget.category.id,
+          categoryName: widget.category.name,
+          initialState: state,
+          api: widget.api,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDiscussion() async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse('https://shbook.top/wap/?pbcode/ping/'),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      // 设备可能没有可处理该链接的应用。
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('暂时无法打开讨论区')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
-    final meta = [
-      book.author,
-      if (book.state.isNotEmpty) book.state,
-      if (book.words > 0) '${(book.words / 10000).toStringAsFixed(1)}万字',
-    ].where((value) => value.isNotEmpty).join(' · ');
-    return Pressable(
-      onTap: onTap,
-      scale: 0.99,
-      haptic: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: PicWidget(book.cover, width: 56, height: 74),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    book.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: p.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: p.inkSecondary),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    book.description.isEmpty ? '暂无简介' : book.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: p.inkTertiary,
-                    ),
-                  ),
-                ],
+    final p = AppPalette.of(context);
+    final shortcuts = <(String, IconData, Color, VoidCallback)>[
+      ('全部', Icons.library_books_rounded, const Color(0xFF9370E8), _openWorks),
+      (
+        '排行',
+        Icons.bar_chart_rounded,
+        const Color(0xFF9370E8),
+        () => _openCategoryRank(context, widget.api, category: widget.category),
+      ),
+      (
+        '完本',
+        Icons.bookmark_rounded,
+        const Color(0xFF52AFA8),
+        () => _openWorks(state: 'finished'),
+      ),
+      ('讨论', Icons.forum_rounded, const Color(0xFFDC905F), _openDiscussion),
+    ];
+    return Scaffold(
+      backgroundColor: p.canvas,
+      appBar: AppBar(
+        backgroundColor: p.sheet,
+        title: Text(widget.category.name),
+      ),
+      body: SafeArea(
+        top: false,
+        child: FutureBuilder(
+          future: _store,
+          builder: (context, snapshot) => ListView(
+            padding: const EdgeInsets.all(8),
+            children: [
+              _StorePanel(
+                child: Row(
+                  children: [
+                    for (final (label, icon, tint, onTap) in shortcuts)
+                      Expanded(
+                        child: InkWell(
+                          onTap: onTap,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Column(
+                              children: [
+                                Icon(icon, color: tint, size: 26),
+                                const SizedBox(height: 4),
+                                Text(
+                                  label,
+                                  style: TextStyle(color: p.inkSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (book.subscribeCount > 0) ...[
-              const SizedBox(width: 6),
-              Text(
-                '${(book.subscribeCount / 10000).toStringAsFixed(1)}万收藏',
-                style: TextStyle(fontSize: 10, color: p.inkTertiary),
+              if (snapshot.connectionState != ConnectionState.done)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (snapshot.hasError)
+                _CategoryLoadError(
+                  error: snapshot.error!,
+                  onRetry: () => setState(
+                    () => _store = widget.api.categoryStore(widget.category.id),
+                  ),
+                )
+              else
+                for (final (key, title, limit) in _sections)
+                  _categoryShelf(
+                    title: title,
+                    books: snapshot.requireData.shelves[key] ?? const [],
+                    preview: limit,
+                    featured: key == 'hot',
+                    palette: p,
+                  ),
+              TextButton(
+                onPressed: _openWorks,
+                child: const Text('查看本分类全部作品 ›'),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryShelf({
+    required String title,
+    required List<PlatformBook> books,
+    required int preview,
+    required bool featured,
+    required AppPalette palette,
+  }) {
+    final visible = books.take(preview).toList();
+    return _StorePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 12, right: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: palette.ink,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PlatformBookListPage(
+                        title: title,
+                        loadPage: (_) async => PlatformBookPage(list: books),
+                      ),
+                    ),
+                  ),
+                  child: Text('更多', semanticsLabel: '更多$title'),
+                ),
+              ],
+            ),
+          ),
+          if (books.isEmpty)
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('暂无推荐，先逛逛', style: TextStyle(color: palette.inkSecondary)),
+                TextButton(onPressed: _openWorks, child: const Text('全部作品')),
+              ],
+            )
+          else if (featured)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(
+                children: [
+                  for (var i = 0; i < visible.length; i += 2)
+                    Padding(
+                      padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
+                      child: Row(
+                        children: [
+                          Expanded(child: _featuredBook(visible[i])),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: i + 1 < visible.length
+                                ? _featuredBook(visible[i + 1])
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            )
+          else
+            for (final book in visible) ...[
+              Divider(height: 1, color: palette.hairline),
+              PlatformBookListRow(book: book),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _featuredBook(PlatformBook book) => InkWell(
+    onTap: () => openPlatformBookDetail(context, book.id),
+    child: _SmallCoverTile(
+      cover: book.cover,
+      title: book.title,
+      caption: book.category,
+      coverWidth: 48,
+    ),
+  );
+}
+
+class CategoryWorksPage extends StatefulWidget {
+  const CategoryWorksPage({
+    required this.categoryId,
+    required this.categoryName,
+    this.initialState = 'all',
+    this.api,
+    super.key,
+  });
+
+  final int categoryId;
+  final String categoryName;
+  final String initialState;
+  final PlatformApi? api;
+
+  @override
+  State<CategoryWorksPage> createState() => _CategoryWorksPageState();
+}
+
+class _CategoryWorksPageState extends State<CategoryWorksPage> {
+  static const _sorts = [
+    ('update', '最近更新'),
+    ('hot', '人气最高'),
+    ('new', '最新入库'),
+    ('words', '字数最多'),
+  ];
+  static const _states = [('all', '全部'), ('serial', '连载'), ('finished', '完本')];
+
+  String _sort = 'update';
+  late String _state = widget.initialState;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
+    final sort = _sort;
+    final state = _state;
+    return Scaffold(
+      backgroundColor: p.canvas,
+      appBar: AppBar(
+        backgroundColor: p.sheet,
+        title: Text(widget.categoryName),
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            _CategoryFilter(
+              label: '排序',
+              options: _sorts,
+              selected: sort,
+              onChange: (value) => setState(() => _sort = value),
+            ),
+            _CategoryFilter(
+              label: '状态',
+              options: _states,
+              selected: state,
+              onChange: (value) => setState(() => _state = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: PlatformBookList(
+                key: ValueKey((widget.categoryId, sort, state)),
+                showTotal: true,
+                loadPage: (page) => (widget.api ?? PlatformApi.instance).books(
+                  categoryId: widget.categoryId,
+                  sort: sort,
+                  state: state,
+                  page: page,
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -610,33 +458,168 @@ class _CategoryBookRow extends StatelessWidget {
   }
 }
 
-class _CategoryError extends StatelessWidget {
-  const _CategoryError({required this.message, required this.onRetry});
+class _CategoryFilter extends StatelessWidget {
+  const _CategoryFilter({
+    required this.label,
+    required this.options,
+    required this.selected,
+    required this.onChange,
+  });
 
-  final String message;
-  final Future<void> Function() onRetry;
+  final String label;
+  final List<(String, String)> options;
+  final String selected;
+  final ValueChanged<String> onChange;
 
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
-    return ListView(
-      children: [
-        const SizedBox(height: 140),
-        Icon(CupertinoIcons.wifi_slash, size: 40, color: p.inkTertiary),
-        const SizedBox(height: 10),
-        Center(
-          child: Text(
-            message,
-            style: TextStyle(fontSize: 13, color: p.inkSecondary),
-          ),
+    return ColoredBox(
+      color: p.sheet,
+      child: SizedBox(
+        height: 42,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            Center(
+              child: Text(
+                label,
+                style: TextStyle(fontSize: 12, color: p.inkSecondary),
+              ),
+            ),
+            const SizedBox(width: 8),
+            for (final (value, text) in options)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Semantics(
+                  selected: selected == value,
+                  child: TextButton(
+                    onPressed: () => onChange(value),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 32),
+                      foregroundColor: selected == value ? p.accent : p.ink,
+                    ),
+                    child: Text(text, style: const TextStyle(fontSize: 12)),
+                  ),
+                ),
+              ),
+          ],
         ),
-        Center(
-          child: TextButton(
-            onPressed: onRetry,
-            child: const Text('重新加载'),
+      ),
+    );
+  }
+}
+
+class _StorePanel extends StatelessWidget {
+  const _StorePanel({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Material(
+      color: AppPalette.of(context).sheet,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    ),
+  );
+}
+
+class _SmallCoverTile extends StatelessWidget {
+  const _SmallCoverTile({
+    required this.cover,
+    required this.title,
+    required this.caption,
+    required this.coverWidth,
+  });
+
+  final String cover;
+  final String title;
+  final String caption;
+  final double coverWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
+    return Row(
+      children: [
+        PicWidget(
+          cover,
+          width: coverWidth,
+          height: coverWidth * 1.35,
+          radius: 3,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: p.ink),
+              ),
+              if (caption.isNotEmpty)
+                Text(
+                  caption,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: p.inkSecondary),
+                ),
+            ],
           ),
         ),
       ],
     );
   }
+}
+
+class _CategoryLoadError extends StatelessWidget {
+  const _CategoryLoadError({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            error is PlatformApiException
+                ? (error as PlatformApiException).message
+                : '加载分类失败',
+            textAlign: TextAlign.center,
+          ),
+          TextButton(onPressed: onRetry, child: const Text('重试')),
+        ],
+      ),
+    ),
+  );
+}
+
+void _openCategoryRank(
+  BuildContext context,
+  PlatformApi api, {
+  PlatformCategory? category,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PlatformBookListPage(
+        title: category == null ? '荣誉殿堂' : '${category.name}排行',
+        showRank: true,
+        loadPage: (_) async => PlatformBookPage(
+          list: await api.rank(categoryId: category?.id ?? 0),
+        ),
+      ),
+    ),
+  );
 }

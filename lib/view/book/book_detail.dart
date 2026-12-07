@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show ImageFilter;
 
 import 'package:book/common/app_colors.dart';
 import 'package:book/common/pic_widget.dart';
@@ -6,8 +7,9 @@ import 'package:book/data/repositories/book_repository.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_api.dart';
-import 'package:book/platform/platform_navigation.dart';
 import 'package:book/route/routes.dart';
+import 'package:book/platform/platform_session.dart';
+import 'package:book/view/person/profile_page.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
@@ -31,6 +33,13 @@ class BookDetail extends ConsumerStatefulWidget {
 
 class _BookDetailState extends ConsumerState<BookDetail> {
   late Book book;
+  final _commentController = TextEditingController();
+
+  @override
+  void dispose() {
+    _commentController.dispose();
+    super.dispose();
+  }
 
   BookInfo get info => widget._bookInfo;
 
@@ -50,58 +59,51 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         backgroundColor: p.canvas,
         body: SafeArea(
           bottom: false,
-          child: Column(
+          child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            padding: const EdgeInsets.only(bottom: 20),
             children: [
-              _TopBar(palette: p, title: _displayText(info.name, fallback: '书籍详情')),
-              Expanded(
-                child: ListView(
-                  physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
-                  ),
-                  padding: const EdgeInsets.only(bottom: 20),
-                  children: [
-                    _BookHeader(info: info, palette: p),
-                    _ActionRow(
-                      palette: p,
-                      inShelf: ref
-                          .watch(shelfModelProvider)
-                          .inShelf(info.id),
-                      onShelf: _toggleShelf,
-                      onSubscribe: _comingSoon,
-                      onCatalog: _openChapters,
-                      onShare: _comingSoon,
-                    ),
-                    const SizedBox(height: 8),
-                    _IntroSection(info: info, palette: p),
-                    const SizedBox(height: 8),
-                    _CatalogSection(
-                      info: info,
-                      palette: p,
-                      onOpen: _openRead,
-                      onOpenAll: _openChapters,
-                    ),
-                    if (info.relatedBooks.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _RelatedSection(
-                        books: info.relatedBooks,
-                        palette: p,
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    _BookInfoSection(info: info, palette: p),
-                    const SizedBox(height: 20),
-                    Center(
-                      child: Text(
-                        '山海书盟 · 网文自留地，作家避风港',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: p.inkTertiary,
-                        ),
-                      ),
-                    ),
-                  ],
+              _BookHero(
+                info: info,
+                palette: p,
+                toolbar: _TopBar(
+                  palette: p,
+                  title: '主页',
+                  bookTitle: _displayText(info.name, fallback: '书籍详情'),
+                  onAccount: _openAccount,
+                  transparent: true,
+                ),
+                actions: _ActionRow(
+                  palette: p,
+                  inShelf: ref.watch(shelfModelProvider).inShelf(info.id),
+                  signed: info.signed,
+                  onShelf: _toggleShelf,
+                  onSubscribe: _comingSoon,
+                  onCatalog: _openChapters,
                 ),
               ),
+              _IntroSection(info: info, palette: p),
+              const SizedBox(height: 8),
+              _EngagementSection(
+                palette: p,
+                recommendationCount: info.recommendationCount,
+                onNotice: _comingSoon,
+              ),
+              const SizedBox(height: 8),
+              _AuthorSection(info: info, palette: p, onCatalog: _openChapters),
+              const SizedBox(height: 8),
+              _FansSection(palette: p),
+              const SizedBox(height: 8),
+              _RedPacketSection(palette: p, onTap: _comingSoon),
+              const SizedBox(height: 8),
+              _CommentSection(
+                palette: p,
+                controller: _commentController,
+                onSubmit: _submitComment,
+              ),
+              const SizedBox(height: 20),
             ],
           ),
         ),
@@ -123,15 +125,36 @@ class _BookDetailState extends ConsumerState<BookDetail> {
     BotToast.showText(text: '该功能暂未开放，敬请期待');
   }
 
+  void _openAccount() {
+    if (PlatformSession.isLoggedIn) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
+    } else {
+      Routes.navigateTo(context, Routes.login);
+    }
+  }
+
+  void _submitComment() {
+    final text = _commentController.text.trim();
+    if (text.isEmpty) {
+      BotToast.showText(text: '请输入书评');
+      return;
+    }
+    if (text.characters.length > 360) {
+      BotToast.showText(text: '书评不能超过360字');
+      return;
+    }
+    BotToast.showText(text: '书评发布暂未开放');
+  }
+
   Future<void> _openRead() async {
     Book? b = await BookRepository.instance.getById(book.id);
     if (!mounted) return;
     Routes.navigateTo(
       context,
       Routes.read,
-      params: {
-        'read': jsonEncode(b ?? book),
-      },
+      params: {'read': jsonEncode(b ?? book)},
     );
   }
 
@@ -217,7 +240,12 @@ class _PlatformBookDetailPageState extends State<PlatformBookDetailPage> {
           bottom: false,
           child: Column(
             children: [
-              _TopBar(palette: p, title: '书籍详情'),
+              _TopBar(
+                palette: p,
+                title: '主页',
+                bookTitle: '书籍详情',
+                onAccount: () => Routes.navigateTo(context, Routes.login),
+              ),
               Expanded(
                 child: _loading
                     ? _BookDetailSkeleton(palette: p)
@@ -466,17 +494,26 @@ class _SkeletonBottomBar extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.palette, required this.title});
+  const _TopBar({
+    required this.palette,
+    required this.title,
+    required this.bookTitle,
+    required this.onAccount,
+    this.transparent = false,
+  });
 
   final AppPalette palette;
   final String title;
+  final String bookTitle;
+  final VoidCallback onAccount;
+  final bool transparent;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     return Container(
       height: 44,
-      color: p.sheet,
+      color: transparent ? null : p.sheet,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         children: [
@@ -484,33 +521,52 @@ class _TopBar extends StatelessWidget {
             onTap: () => Navigator.of(context).maybePop(),
             haptic: false,
             child: SizedBox(
-              width: 40,
               height: 44,
-              child: Icon(
-                CupertinoIcons.chevron_back,
-                size: 21,
-                color: p.ink,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 36,
+                    child: Icon(
+                      CupertinoIcons.chevron_back,
+                      size: 20,
+                      color: p.ink,
+                    ),
+                  ),
+                  Text(title, style: TextStyle(fontSize: 16, color: p.ink)),
+                ],
               ),
             ),
           ),
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: p.ink,
+          const Spacer(),
+          Pressable(
+            onTap: onAccount,
+            haptic: false,
+            child: SizedBox(
+              width: 36,
+              height: 44,
+              child: Center(
+                child: PlatformSession.user?.avatar.isNotEmpty == true
+                    ? ClipOval(
+                        child: PicWidget(
+                          PlatformSession.user!.avatar,
+                          width: 24,
+                          height: 24,
+                        ),
+                      )
+                    : Icon(
+                        RemixIcons.user_3_fill,
+                        size: 22,
+                        color: p.inkSecondary,
+                      ),
               ),
             ),
           ),
           Pressable(
-            onTap: () => Routes.navigateTo(context, Routes.search, params: {
-              'type': 'book',
-              'name': '',
-            }),
+            onTap: () => Routes.navigateTo(
+              context,
+              Routes.search,
+              params: {'type': 'book', 'name': ''},
+            ),
             haptic: false,
             child: SizedBox(
               width: 40,
@@ -529,7 +585,7 @@ class _TopBar extends StatelessWidget {
               width: 40,
               height: 44,
               child: Icon(
-                RemixIcons.more_2_line,
+                RemixIcons.menu_line,
                 size: 20,
                 color: p.inkSecondary,
               ),
@@ -548,7 +604,7 @@ class _TopBar extends StatelessWidget {
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(sheetContext).pop();
-              Clipboard.setData(ClipboardData(text: title));
+              Clipboard.setData(ClipboardData(text: bookTitle));
               BotToast.showText(text: '书名已复制');
             },
             child: const Text('复制书名'),
@@ -574,6 +630,89 @@ class _TopBar extends StatelessWidget {
 // Header info
 // ---------------------------------------------------------------------------
 
+const double _detailCoverWidth = 84;
+
+class _BookHero extends StatelessWidget {
+  const _BookHero({
+    required this.info,
+    required this.palette,
+    required this.toolbar,
+    required this.actions,
+  });
+
+  final BookInfo info;
+  final AppPalette palette;
+  final Widget toolbar;
+  final Widget actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final coverUrl = PicWidget.normalizeUrl(info.coverUrl);
+    return ColoredBox(
+      color: palette.sheet,
+      child: ClipRect(
+        child: Stack(
+          children: [
+            if (coverUrl.isNotEmpty) ...[
+              Positioned.fill(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: Opacity(
+                      opacity: 0.15,
+                      child: OverflowBox(
+                        minHeight: 0,
+                        maxHeight: double.infinity,
+                        child: PicWidget(
+                          coverUrl,
+                          width: constraints.maxWidth,
+                          height: constraints.maxWidth * 1.75,
+                          fit: BoxFit.fill,
+                          // The blur can use the foreground cover's cached decode.
+                          cacheWidth:
+                              (_detailCoverWidth *
+                                      MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 21,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        palette.sheet.withValues(alpha: 0),
+                        palette.sheet,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                toolbar,
+                _BookHeader(info: info, palette: palette),
+                actions,
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _BookHeader extends StatelessWidget {
   const _BookHeader({required this.info, required this.palette});
 
@@ -585,78 +724,82 @@ class _BookHeader extends StatelessWidget {
     final p = palette;
     final category = info.category.trim();
     final author = info.author.trim();
-    final status = info.status.trim();
-    final byline = [category, author]
-        .where((value) => value.isNotEmpty)
-        .join(' / ');
-    final stats = <String>[
-      if (info.ratingCount > 0) '${_formatCount(info.ratingCount)}人气',
-      if (info.rating > 0) '${info.rating.toStringAsFixed(1)}分',
-    ].join(' · ');
+    final stats =
+        '${(info.words / 10000).toStringAsFixed(1)}万字 | '
+        '${_formatCount(info.ratingCount)}点击 | '
+        '${_formatCount(info.collectionCount)}收藏';
     final update = _shortDate(info.updatedAt);
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-      child: Row(
+    final tags = info.tags.isEmpty ? [category] : info.tags;
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            decoration: BoxDecoration(
-              boxShadow: p.coverShadow,
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: PicWidget(info.coverUrl, width: 84, height: 112),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  info.name.trim().isEmpty ? '未知书名' : info.name.trim(),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 17,
-                    height: 1.35,
-                    fontWeight: FontWeight.w600,
-                    color: p.ink,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                decoration: BoxDecoration(boxShadow: p.coverShadow),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: PicWidget(
+                    info.coverUrl,
+                    width: _detailCoverWidth,
+                    height: 112,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  byline.isEmpty ? '山海书盟' : byline,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: p.inkSecondary),
-                ),
-                if (stats.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    stats,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: p.inkTertiary),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (status.isNotEmpty)
-                      _Tag(text: status, palette: p),
-                    if (category.isNotEmpty)
-                      _Tag(text: category, palette: p),
-                    if (update.isNotEmpty)
-                      _Tag(text: '更新 $update', palette: p),
+                    Text(
+                      info.name.trim().isEmpty ? '未知书名' : info.name.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                        color: p.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      [category, author].where((v) => v.isNotEmpty).join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      stats,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${info.paidBook ? 'VIP' : '免费'} | ${info.status.isEmpty ? '连载' : info.status} | 更新: ${update.isEmpty ? '—' : update}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                    ),
                   ],
                 ),
+              ),
+            ],
+          ),
+          if (tags.any((tag) => tag.trim().isNotEmpty)) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              children: [
+                for (final tag in tags.where((tag) => tag.trim().isNotEmpty))
+                  _Tag(text: tag.trim(), palette: p),
               ],
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -679,10 +822,7 @@ class _Tag extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(
-          fontSize: 10.5,
-          color: palette.inkSecondary,
-        ),
+        style: TextStyle(fontSize: 10.5, color: palette.inkSecondary),
       ),
     );
   }
@@ -696,33 +836,31 @@ class _ActionRow extends StatelessWidget {
   const _ActionRow({
     required this.palette,
     required this.inShelf,
+    required this.signed,
     required this.onShelf,
     required this.onSubscribe,
     required this.onCatalog,
-    required this.onShare,
   });
 
   final AppPalette palette;
   final bool inShelf;
+  final bool signed;
   final VoidCallback onShelf;
   final VoidCallback onSubscribe;
   final VoidCallback onCatalog;
-  final VoidCallback onShare;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     final items = [
       _ActionItem(
-        icon: inShelf
-            ? CupertinoIcons.bookmark_fill
-            : CupertinoIcons.bookmark,
+        icon: inShelf ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
         label: inShelf ? '已收藏' : '收藏',
         tint: inShelf ? p.accent : p.ink,
         onTap: onShelf,
       ),
       _ActionItem(
-        icon: CupertinoIcons.bell,
+        icon: RemixIcons.bookmark_2_line,
         label: '订阅',
         tint: p.ink,
         onTap: onSubscribe,
@@ -733,29 +871,29 @@ class _ActionRow extends StatelessWidget {
         tint: p.ink,
         onTap: onCatalog,
       ),
-      _ActionItem(
-        icon: CupertinoIcons.share,
-        label: '分享',
-        tint: p.ink,
-        onTap: onShare,
-      ),
-    ];
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border.all(color: p.hairline),
-          borderRadius: BorderRadius.circular(4),
+      if (signed)
+        _ActionItem(
+          icon: RemixIcons.file_list_3_fill,
+          label: '签约作品',
+          tint: p.ink,
+          onTap: null,
         ),
-        child: Row(
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0)
-                Container(width: 0.5, height: 34, color: p.hairline),
-              Expanded(child: _ActionCell(item: items[i], palette: p)),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: p.sheet.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: [
+              for (final item in items)
+                Expanded(child: _ActionCell(item: item)),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -773,39 +911,44 @@ class _ActionItem {
   final IconData icon;
   final String label;
   final Color tint;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 }
 
 class _ActionCell extends StatelessWidget {
-  const _ActionCell({required this.item, required this.palette});
+  const _ActionCell({required this.item});
 
   final _ActionItem item;
-  final AppPalette palette;
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: item.onTap,
-      scale: 0.94,
-      haptic: false,
-      child: SizedBox(
-        height: 58,
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 74),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(item.icon, size: 20, color: item.tint),
-            const SizedBox(height: 4),
+            Icon(item.icon, size: 30, color: item.tint),
+            const SizedBox(height: 3),
             Text(
               item.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11.5,
-                color: palette.inkSecondary,
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                height: 1.5,
+                color: item.tint,
               ),
             ),
           ],
         ),
       ),
     );
+    final onTap = item.onTap;
+    if (onTap == null) return content;
+    return Pressable(onTap: onTap, scale: 0.94, haptic: false, child: content);
   }
 }
 
@@ -829,8 +972,6 @@ class _IntroSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SectionTitle(text: '作品简介', palette: p),
-          const SizedBox(height: 10),
           if (desc.isEmpty)
             Text(
               '暂无作品简介。',
@@ -843,7 +984,7 @@ class _IntroSection extends StatelessWidget {
           else
             ReadMoreText(
               desc,
-              trimLines: 3,
+              trimLines: 2,
               trimMode: TrimMode.Line,
               colorClickableText: p.inkTertiary,
               trimCollapsedText: '展开',
@@ -853,15 +994,515 @@ class _IntroSection extends StatelessWidget {
                 height: 1.7,
                 color: p.ink.withValues(alpha: 0.92),
               ),
-              moreStyle: TextStyle(
-                fontSize: 12,
-                color: p.inkTertiary,
+              moreStyle: TextStyle(fontSize: 12, color: p.inkTertiary),
+              lessStyle: TextStyle(fontSize: 12, color: p.inkTertiary),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EngagementSection extends StatelessWidget {
+  const _EngagementSection({
+    required this.palette,
+    required this.recommendationCount,
+    required this.onNotice,
+  });
+
+  final AppPalette palette;
+  final int recommendationCount;
+  final VoidCallback onNotice;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final icons = [
+      (RemixIcons.ticket_2_line, '—', '月票'),
+      (RemixIcons.vip_crown_line, '—', '打赏'),
+      (RemixIcons.medal_line, '$recommendationCount', '推荐'),
+      (RemixIcons.timer_line, '—', '催更'),
+    ];
+    return Container(
+      color: p.sheet,
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(RemixIcons.award_fill, size: 36, color: p.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('书籍荣誉', style: TextStyle(fontSize: 14, color: p.ink)),
+                    Text(
+                      '暂无荣誉',
+                      style: TextStyle(fontSize: 11, color: p.inkTertiary),
+                    ),
+                  ],
+                ),
               ),
-              lessStyle: TextStyle(
-                fontSize: 12,
-                color: p.inkTertiary,
+              Container(width: 1, height: 54, color: p.hairline),
+              const SizedBox(width: 10),
+              Icon(RemixIcons.user_3_fill, size: 30, color: p.inkTertiary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('角色卡', style: TextStyle(fontSize: 12, color: p.ink)),
+                    Text(
+                      '暂无角色资料',
+                      style: TextStyle(fontSize: 10, color: p.inkTertiary),
+                    ),
+                  ],
+                ),
+              ),
+              Pressable(
+                onTap: onNotice,
+                haptic: false,
+                child: Column(
+                  children: [
+                    Text(
+                      '更多角色',
+                      style: TextStyle(fontSize: 10, color: p.inkSecondary),
+                    ),
+                    Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 12,
+                      color: p.inkTertiary,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              for (final (icon, count, label) in icons)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 5),
+                    child: Pressable(
+                      onTap: onNotice,
+                      haptic: false,
+                      child: Container(
+                        height: 74,
+                        decoration: BoxDecoration(
+                          color: p.fill,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(icon, size: 19, color: p.inkSecondary),
+                            const SizedBox(height: 6),
+                            Text(
+                              '$count $label',
+                              style: TextStyle(fontSize: 12, color: p.ink),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AuthorSection extends StatelessWidget {
+  const _AuthorSection({
+    required this.info,
+    required this.palette,
+    required this.onCatalog,
+  });
+
+  final BookInfo info;
+  final AppPalette palette;
+  final VoidCallback onCatalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      color: p.sheet,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 13, 12, 13),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              info.author.trim().isEmpty ? '佚名' : info.author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 16, color: p.ink),
+                            ),
+                          ),
+                          if (info.authorTitle.isNotEmpty) ...[
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: _Tag(text: info.authorTitle, palette: p),
+                            ),
+                          ],
+                        ],
+                      ),
+                      Text(
+                        info.authorBio.trim().isEmpty
+                            ? '暂无作者简介'
+                            : info.authorBio,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: p.inkTertiary),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final book in info.relatedBooks.take(2)) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: PicWidget(book.coverUrl, width: 29, height: 39),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                Container(
+                  width: 40,
+                  height: 39,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: p.fillStrong,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text(
+                    '${info.authorBookCount}部',
+                    style: TextStyle(fontSize: 11, color: p.inkSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: p.hairline),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
+            child: Row(
+              children: [
+                _PersonLabel(
+                  title: '本书编辑',
+                  name: info.editorName.isEmpty ? '暂无公开资料' : info.editorName,
+                  palette: p,
+                ),
+                Container(width: 1, height: 34, color: p.hairline),
+                _PersonLabel(
+                  title: '编辑团队',
+                  name: info.teamName.isEmpty ? '暂无团队资料' : info.teamName,
+                  palette: p,
+                ),
+              ],
+            ),
+          ),
+          Pressable(
+            onTap: onCatalog,
+            haptic: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 13, 12, 13),
+              child: Row(
+                children: [
+                  Text('目录', style: TextStyle(fontSize: 16, color: p.ink)),
+                  const Spacer(),
+                  Text(
+                    '${info.chapterCount}章 · ${info.status.isEmpty ? '连载' : info.status}',
+                    style: TextStyle(fontSize: 12, color: p.inkTertiary),
+                  ),
+                  Icon(
+                    CupertinoIcons.chevron_right,
+                    size: 13,
+                    color: p.inkTertiary,
+                  ),
+                ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PersonLabel extends StatelessWidget {
+  const _PersonLabel({
+    required this.title,
+    required this.name,
+    required this.palette,
+  });
+
+  final String title;
+  final String name;
+  final AppPalette palette;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(fontSize: 13, color: palette.inkSecondary),
+                ),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10, color: palette.inkTertiary),
+                ),
+              ],
+            ),
+          ),
+          Icon(RemixIcons.user_3_fill, size: 28, color: palette.inkTertiary),
+        ],
+      ),
+    ),
+  );
+}
+
+class _FansSection extends StatelessWidget {
+  const _FansSection({required this.palette});
+
+  final AppPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      color: p.sheet,
+      padding: const EdgeInsets.fromLTRB(12, 13, 12, 16),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Text('粉丝贡献榜', style: TextStyle(fontSize: 14, color: p.ink)),
+              const Spacer(),
+              Text(
+                '暂无贡献记录',
+                style: TextStyle(fontSize: 10, color: p.inkTertiary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              for (var i = 0; i < 3; i++)
+                Expanded(
+                  child: Column(
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            RemixIcons.user_3_fill,
+                            size: 42,
+                            color: p.inkTertiary,
+                          ),
+                          Positioned(
+                            top: -5,
+                            left: -4,
+                            child: Icon(
+                              RemixIcons.vip_crown_fill,
+                              size: 18,
+                              color: [
+                                const Color(0xFFBACEDA),
+                                const Color(0xFFF5CE56),
+                                const Color(0xFFCFA675),
+                              ][i],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '虚位以待',
+                        style: TextStyle(fontSize: 11, color: p.inkSecondary),
+                      ),
+                      Text(
+                        '暂无贡献',
+                        style: TextStyle(fontSize: 10, color: p.inkTertiary),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RedPacketSection extends StatelessWidget {
+  const _RedPacketSection({required this.palette, required this.onTap});
+
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    color: palette.sheet,
+    child: Pressable(
+      onTap: onTap,
+      haptic: false,
+      child: SizedBox(
+        height: 53,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Icon(
+                RemixIcons.gift_2_fill,
+                size: 20,
+                color: palette.sectionAccent,
+              ),
+              const SizedBox(width: 7),
+              Text('发红包', style: TextStyle(fontSize: 15, color: palette.ink)),
+              const Spacer(),
+              Icon(
+                CupertinoIcons.chevron_right,
+                size: 13,
+                color: palette.inkTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _CommentSection extends StatefulWidget {
+  const _CommentSection({
+    required this.palette,
+    required this.controller,
+    required this.onSubmit,
+  });
+
+  final AppPalette palette;
+  final TextEditingController controller;
+  final VoidCallback onSubmit;
+
+  @override
+  State<_CommentSection> createState() => _CommentSectionState();
+}
+
+class _CommentSectionState extends State<_CommentSection> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_update);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CommentSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_update);
+      widget.controller.addListener(_update);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_update);
+    super.dispose();
+  }
+
+  void _update() => setState(() {});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final count = widget.controller.text.characters.length;
+    return Container(
+      color: p.sheet,
+      padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(text: '发表评论', palette: p),
+          const SizedBox(height: 10),
+          TextField(
+            controller: widget.controller,
+            maxLength: 360,
+            maxLines: 4,
+            minLines: 4,
+            decoration: InputDecoration(
+              counterText: '',
+              border: const OutlineInputBorder(borderRadius: BorderRadius.zero),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.zero,
+                borderSide: BorderSide(color: p.hairline),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.zero,
+                borderSide: BorderSide(color: p.accent),
+              ),
+              contentPadding: const EdgeInsets.all(8),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              FilledButton(
+                onPressed: widget.onSubmit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.black,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                child: const Text('提交评论'),
+              ),
+              const Spacer(),
+              Text(
+                '剩余字数: ',
+                style: TextStyle(fontSize: 11, color: p.inkSecondary),
+              ),
+              Text(
+                '${360 - count}',
+                style: TextStyle(fontSize: 16, color: p.sectionAccent),
+              ),
+              Text(
+                '/360',
+                style: TextStyle(fontSize: 11, color: p.inkSecondary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 30),
+          Center(
+            child: Text(
+              '暂无评论，快来抢占头条吧！',
+              style: TextStyle(fontSize: 12, color: p.inkSecondary),
+            ),
+          ),
         ],
       ),
     );
@@ -896,266 +1537,6 @@ class _SectionTitle extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Catalog
-// ---------------------------------------------------------------------------
-
-class _CatalogSection extends StatelessWidget {
-  const _CatalogSection({
-    required this.info,
-    required this.palette,
-    required this.onOpen,
-    required this.onOpenAll,
-  });
-
-  final BookInfo info;
-  final AppPalette palette;
-  final VoidCallback onOpen;
-  final VoidCallback onOpenAll;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    final latest = info.latestChapter.trim();
-    final time = _shortDate(info.updatedAt);
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _SectionTitle(text: '目录', palette: p),
-              const Spacer(),
-              Pressable(
-                onTap: onOpenAll,
-                haptic: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Text(
-                        '查看全部',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: p.inkSecondary,
-                        ),
-                      ),
-                      Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 11,
-                        color: p.inkTertiary,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Pressable(
-            onTap: onOpen,
-            scale: 0.99,
-            haptic: false,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(
-                color: p.fill,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    RemixIcons.book_2_line,
-                    size: 18,
-                    color: p.accent,
-                  ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          latest.isEmpty ? '开始阅读' : latest,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: p.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          time.isEmpty ? '最新章节' : '更新于 $time',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: p.inkSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_right,
-                    size: 13,
-                    color: p.inkTertiary,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Related books
-// ---------------------------------------------------------------------------
-
-class _RelatedSection extends StatelessWidget {
-  const _RelatedSection({required this.books, required this.palette});
-
-  final List<Book> books;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SectionTitle(text: '作者其他作品', palette: p),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 126,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: books.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
-              itemBuilder: (context, index) {
-                final item = books[index];
-                return SizedBox(
-                  width: 60,
-                  child: Pressable(
-                    scale: 0.95,
-                    haptic: false,
-                    onTap: () {
-                      final id = int.tryParse(item.bookUrl.trim());
-                      if (id != null) {
-                        openPlatformBookDetail(context, id);
-                      } else {
-                        BotToast.showText(text: '该书籍暂无详情');
-                      }
-                    },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: PicWidget(
-                            item.coverUrl,
-                            width: 60,
-                            height: 80,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          item.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            height: 1.4,
-                            color: p.ink,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Book info
-// ---------------------------------------------------------------------------
-
-class _BookInfoSection extends StatelessWidget {
-  const _BookInfoSection({required this.info, required this.palette});
-
-  final BookInfo info;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    final rows = <(String, String)>[
-      if (info.category.trim().isNotEmpty) ('分类', info.category.trim()),
-      if (info.status.trim().isNotEmpty) ('状态', info.status.trim()),
-      if (_shortDate(info.updatedAt).isNotEmpty)
-        ('更新', _shortDate(info.updatedAt)),
-      if (info.rating > 0) ('评分', info.rating.toStringAsFixed(1)),
-    ];
-    if (rows.isEmpty) return const SizedBox.shrink();
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SectionTitle(text: '作品信息', palette: p),
-          const SizedBox(height: 8),
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0) Divider(height: 1, color: p.hairline),
-            SizedBox(
-              height: 38,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 56,
-                    child: Text(
-                      rows[i].$1,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: p.inkTertiary,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      rows[i].$2,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: p.inkSecondary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -1198,19 +1579,9 @@ class _BottomBar extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      CupertinoIcons.headphones,
-                      size: 17,
-                      color: p.ink,
-                    ),
+                    Icon(CupertinoIcons.headphones, size: 17, color: p.ink),
                     const SizedBox(width: 5),
-                    Text(
-                      '听书',
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: p.ink,
-                      ),
-                    ),
+                    Text('听书', style: TextStyle(fontSize: 15, color: p.ink)),
                   ],
                 ),
               ),
