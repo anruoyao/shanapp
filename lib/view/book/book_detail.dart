@@ -3,12 +3,12 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:book/common/app_colors.dart';
 import 'package:book/common/pic_widget.dart';
-import 'package:book/data/repositories/book_repository.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_api.dart';
-import 'package:book/route/routes.dart';
 import 'package:book/platform/platform_session.dart';
+import 'package:book/reader/platform_reader_progress_store.dart';
+import 'package:book/route/routes.dart';
 import 'package:book/view/person/profile_page.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/widgets/pressable.dart';
@@ -25,7 +25,9 @@ import 'package:remixicon/remixicon.dart';
 class BookDetail extends ConsumerStatefulWidget {
   final BookInfo _bookInfo;
 
-  const BookDetail(this._bookInfo, {super.key});
+  const BookDetail(this._bookInfo, {super.key, this.api});
+
+  final PlatformApi? api;
 
   @override
   ConsumerState<BookDetail> createState() => _BookDetailState();
@@ -33,6 +35,9 @@ class BookDetail extends ConsumerStatefulWidget {
 
 class _BookDetailState extends ConsumerState<BookDetail> {
   late Book book;
+  late Future<bool> _readingProgress;
+  PlatformAccount? _progressAccount;
+  bool _openingReader = false;
   final _commentController = TextEditingController();
 
   @override
@@ -47,10 +52,32 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   void initState() {
     super.initState();
     book = info.toBook();
+    _loadReadingProgress();
+  }
+
+  @override
+  void didUpdateWidget(covariant BookDetail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    book = info.toBook();
+    if (oldWidget._bookInfo.id != info.id || oldWidget.api != widget.api) {
+      _loadReadingProgress();
+    }
+  }
+
+  void _loadReadingProgress() {
+    _progressAccount = PlatformSession.account;
+    _readingProgress = PlatformReaderProgressStore.hasProgress(
+      book.id,
+      api: widget.api,
+      books: _progressAccount == null
+          ? ref.read(readerBookRepositoryProvider)
+          : null,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_progressAccount != PlatformSession.account) _loadReadingProgress();
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -107,11 +134,20 @@ class _BookDetailState extends ConsumerState<BookDetail> {
             ],
           ),
         ),
-        bottomNavigationBar: _BottomBar(
-          palette: p,
-          bottomInset: bottomInset,
-          onListen: _comingSoon,
-          onRead: _openRead,
+        bottomNavigationBar: FutureBuilder<bool>(
+          future: _readingProgress,
+          builder: (context, snapshot) => _BottomBar(
+            palette: p,
+            bottomInset: bottomInset,
+            hasProgress: snapshot.connectionState == ConnectionState.done
+                ? snapshot.data == true
+                : PlatformReaderProgressStore.hasCachedProgress(
+                    book.id,
+                    book: book,
+                  ),
+            onListen: _comingSoon,
+            onRead: _openRead,
+          ),
         ),
       ),
     );
@@ -125,14 +161,15 @@ class _BookDetailState extends ConsumerState<BookDetail> {
     BotToast.showText(text: '该功能暂未开放，敬请期待');
   }
 
-  void _openAccount() {
+  Future<void> _openAccount() async {
     if (PlatformSession.isLoggedIn) {
-      Navigator.of(
+      await Navigator.of(
         context,
       ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
     } else {
-      Routes.navigateTo(context, Routes.login);
+      await Routes.navigateTo(context, Routes.login);
     }
+    if (mounted) setState(_loadReadingProgress);
   }
 
   void _submitComment() {
@@ -149,21 +186,27 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   }
 
   Future<void> _openRead() async {
-    Book? b = await BookRepository.instance.getById(book.id);
-    if (!mounted) return;
-    Routes.navigateTo(
-      context,
-      Routes.read,
-      params: {'read': jsonEncode(b ?? book)},
-    );
+    if (_openingReader) return;
+    _openingReader = true;
+    try {
+      await Routes.navigateTo(
+        context,
+        Routes.read,
+        params: {'read': jsonEncode(book)},
+      );
+    } finally {
+      _openingReader = false;
+      if (mounted) setState(_loadReadingProgress);
+    }
   }
 
-  void _openChapters() {
-    Routes.navigateTo(
+  Future<void> _openChapters() async {
+    await Routes.navigateTo(
       context,
       Routes.chapters,
       params: {'chapters': jsonEncode(info)},
     );
+    if (mounted) setState(_loadReadingProgress);
   }
 
   String _displayText(String? s, {String fallback = ''}) {
@@ -179,9 +222,10 @@ class _BookDetailState extends ConsumerState<BookDetail> {
 
 /// 平台书籍详情入口：点击后立即进入页面，接口返回前展示骨架屏。
 class PlatformBookDetailPage extends StatefulWidget {
-  const PlatformBookDetailPage({super.key, required this.bookId});
+  const PlatformBookDetailPage({super.key, required this.bookId, this.api});
 
   final int bookId;
+  final PlatformApi? api;
 
   @override
   State<PlatformBookDetailPage> createState() => _PlatformBookDetailPageState();
@@ -204,7 +248,9 @@ class _PlatformBookDetailPageState extends State<PlatformBookDetailPage> {
       _error = null;
     });
     try {
-      final detail = await PlatformApi.instance.book(widget.bookId);
+      final detail = await (widget.api ?? PlatformApi.instance).book(
+        widget.bookId,
+      );
       if (!mounted) return;
       setState(() {
         _info = detail.toBookInfo();
@@ -228,7 +274,7 @@ class _PlatformBookDetailPageState extends State<PlatformBookDetailPage> {
   @override
   Widget build(BuildContext context) {
     final info = _info;
-    if (info != null) return BookDetail(info);
+    if (info != null) return BookDetail(info, api: widget.api);
 
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -1549,12 +1595,14 @@ class _BottomBar extends StatelessWidget {
   const _BottomBar({
     required this.palette,
     required this.bottomInset,
+    required this.hasProgress,
     required this.onListen,
     required this.onRead,
   });
 
   final AppPalette palette;
   final double bottomInset;
+  final bool hasProgress;
   final VoidCallback onListen;
   final VoidCallback onRead;
 
@@ -1600,7 +1648,7 @@ class _BottomBar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(22),
                 ),
                 child: Text(
-                  '立即阅读',
+                  hasProgress ? '继续阅读' : '开始阅读',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w500,

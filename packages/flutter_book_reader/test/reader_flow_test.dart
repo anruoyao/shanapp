@@ -84,6 +84,109 @@ void main() {
     expect(appended, isTrue, reason: '向下滚动应自动接入下一章，无需点按钮');
   });
 
+  testWidgets('raw body progress survives scroll, reopen and pagination', (
+    WidgetTester tester,
+  ) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final InMemoryReaderProgressStore store = InMemoryReaderProgressStore();
+    final BookReaderController controller = BookReaderController();
+    final _CanonicalBodySource source = _CanonicalBodySource();
+    addTearDown(config.dispose);
+    addTearDown(controller.dispose);
+
+    Widget reader() => MaterialApp(
+            home: BookReader(
+          source: source,
+          config: config,
+          progressStore: store,
+          controller: controller,
+          titlePageBuilder: (_, __) => const Center(child: Text('Cover')),
+        ));
+
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isTrue);
+    controller.nextPage();
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isFalse);
+    expect(controller.position!.charOffset, 0);
+
+    final ScrollableState scroll = tester.state<ScrollableState>(
+      find.descendant(
+          of: find.byType(ListView), matching: find.byType(Scrollable)),
+    );
+    scroll.position.jumpTo(scroll.position.pixels + 1225);
+    await tester.pumpAndSettle();
+    final int anchor = controller.position!.charOffset;
+    expect(anchor, greaterThan(source.body.indexOf('Paragraph 1:')));
+    expect(anchor, lessThan(source.body.length));
+    expect(controller.position!.isLegacyOffset, isFalse);
+    final double pixels = scroll.position.pixels;
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect((await store.load('fake-book'))!.charOffset, anchor);
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    final ScrollableState restored = tester.state<ScrollableState>(
+      find.descendant(
+          of: find.byType(ListView), matching: find.byType(Scrollable)),
+    );
+    expect(restored.position.pixels, closeTo(pixels, 40));
+    expect(controller.position!.charOffset, anchor);
+
+    for (final FlipType mode in <FlipType>[
+      FlipType.slideHorizontal,
+      FlipType.cover,
+      FlipType.simulation,
+      FlipType.none,
+    ]) {
+      config.setFlipType(mode);
+      await tester.pumpAndSettle();
+      expect(controller.position!.charOffset, anchor);
+      expect(controller.position!.isTitlePage, isFalse);
+      expect(controller.currentPageText, isNotEmpty);
+    }
+    config.setFlipType(FlipType.slideHorizontal);
+    await tester.pumpAndSettle();
+    final int distantAnchor = source.body.indexOf('Paragraph 20:');
+    controller.goToPosition(
+        ReadingPosition(chapterIndex: 0, charOffset: distantAnchor));
+    await tester.pumpAndSettle();
+    expect(controller.position!.charOffset, distantAnchor);
+    expect(controller.currentPageText, contains('Paragraph 20:'));
+    controller
+        .goToPosition(ReadingPosition(chapterIndex: 0, charOffset: anchor));
+    await tester.pumpAndSettle();
+    config.setFirstLineIndent(4);
+    config.increaseFont();
+    await tester.pumpAndSettle();
+    expect(controller.position!.charOffset, anchor);
+    config.setFlipType(FlipType.scrollVertical);
+    await tester.pumpAndSettle();
+    expect(controller.position!.charOffset, anchor);
+
+    controller.goToPosition(
+        const ReadingPosition(chapterIndex: 0, isTitlePage: true));
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isTrue);
+    expect(controller.position!.charOffset, 0);
+    final ScrollableState cover = tester.state<ScrollableState>(
+      find.descendant(
+          of: find.byType(ListView), matching: find.byType(Scrollable)),
+    );
+    expect(cover.position.pixels, 0);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    config.setFlipType(FlipType.simulation);
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(find.text('Cover'), findsOneWidget);
+    expect(controller.position!.isTitlePage, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('中间点击唤出菜单后，再次点击空白处可隐藏菜单', (WidgetTester tester) async {
     await tester.pumpWidget(host(FakeBookSource()));
     await tester.pumpAndSettle();
@@ -608,6 +711,43 @@ void main() {
     expect(find.textContaining('1/'), findsWidgets, reason: '翻过扉页应进入正文第一页');
   });
 
+  testWidgets('上下滚动可越过扉页并从很短的首章续读', (WidgetTester tester) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final BookReaderController controller = BookReaderController();
+    final FakeBookSource source =
+        FakeBookSource(chapters: 1, paragraphsPerChapter: 1);
+    final InMemoryReaderProgressStore progress = InMemoryReaderProgressStore();
+    addTearDown(config.dispose);
+    addTearDown(controller.dispose);
+
+    Widget reader() => MaterialApp(
+          home: BookReader(
+            source: source,
+            controller: controller,
+            config: config,
+            progressStore: progress,
+            titlePageBuilder: (_, __) => const Center(child: Text('作品扉页')),
+          ),
+        );
+
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(find.text('作品扉页').hitTestable(), findsOneWidget);
+    await tester.fling(find.byType(ListView), const Offset(0, -450), 1900);
+    await tester.pumpAndSettle();
+    expect(controller.position?.isTitlePage, isFalse);
+    expect(find.text('作品扉页').hitTestable(), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(controller.position?.isTitlePage, isFalse);
+    expect(find.text('作品扉页').hitTestable(), findsNothing);
+    expect(find.byType(ReaderProse).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('扉页：不传则不加扉页', (WidgetTester tester) async {
     await tester.pumpWidget(host(FakeBookSource()));
     await tester.pumpAndSettle();
@@ -825,4 +965,17 @@ void main() {
     expect(find.byKey(const ValueKey<String>('lock')), findsOneWidget,
         reason: '翻回的上一章仍锁定，应显示其锁定首页');
   });
+}
+
+class _CanonicalBodySource extends FakeBookSource {
+  _CanonicalBodySource() : super(chapters: 1);
+
+  final String body = List<String>.generate(
+          40,
+          (int i) =>
+              ' 　Paragraph $i: ${'🐉 Long wrapping sentence with many words. ' * 6}  \r\n \r\n')
+      .join();
+
+  @override
+  Future<String> loadChapterBody(int index) async => body;
 }

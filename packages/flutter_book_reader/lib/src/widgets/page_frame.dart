@@ -225,10 +225,10 @@ class ReaderProse extends StatefulWidget {
   final bool allowOffPageSelection;
 
   @override
-  State<ReaderProse> createState() => _ReaderProseState();
+  State<ReaderProse> createState() => ReaderProseState();
 }
 
-class _ReaderProseState extends State<ReaderProse> {
+class ReaderProseState extends State<ReaderProse> {
   static final RegExp _leadingIndent = RegExp(r'^[　\s]+');
 
   ReaderConfig get _config => widget.config;
@@ -286,21 +286,21 @@ class _ReaderProseState extends State<ReaderProse> {
   }
 
   @override
-  void didUpdateWidget(ReaderProse old) {
-    super.didUpdateWidget(old);
+  void didUpdateWidget(ReaderProse oldWidget) {
+    super.didUpdateWidget(oldWidget);
     // 页面 / 排版变化：重算前缀和并让页级缓存失效。
-    if (!identical(widget.page, old.page) ||
-        widget.pageStartOffset != old.pageStartOffset ||
-        widget.chapterIndex != old.chapterIndex ||
-        widget.leadingParagraphStart != old.leadingParagraphStart) {
+    if (!identical(widget.page, oldWidget.page) ||
+        widget.pageStartOffset != oldWidget.pageStartOffset ||
+        widget.chapterIndex != oldWidget.chapterIndex ||
+        widget.leadingParagraphStart != oldWidget.leadingParagraphStart) {
       _recomputeBlockStarts();
     }
     // 页内容 / 排版变化（翻页、改字号、旋转、缩放重排）时，原选区锚定的渲染盒已失效，
     // 立即清除选中态，避免浮层读取「待布局」的 RenderParagraph 触发断言 / 错位。
-    if (!identical(widget.page, old.page) ||
-        widget.pageStartOffset != old.pageStartOffset ||
-        widget.chapterIndex != old.chapterIndex ||
-        widget.allowOffPageSelection != old.allowOffPageSelection) {
+    if (!identical(widget.page, oldWidget.page) ||
+        widget.pageStartOffset != oldWidget.pageStartOffset ||
+        widget.chapterIndex != oldWidget.chapterIndex ||
+        widget.allowOffPageSelection != oldWidget.allowOffPageSelection) {
       if (_hasSel || _toolbar != null) {
         _removeToolbar();
         _draggingHandle = false;
@@ -384,6 +384,47 @@ class _ReaderProseState extends State<ReaderProse> {
   RenderParagraph? _para(int i) {
     final RenderObject? ro = _keys[i]?.currentContext?.findRenderObject();
     return (ro is RenderParagraph && ro.hasSize) ? ro : null;
+  }
+
+  /// First visible body character at a viewport's top edge.
+  (ReaderBlock, int)? bodyCharacterAt(double globalY) {
+    int low = 0;
+    int high = widget.page.length;
+    while (low < high) {
+      final int mid = (low + high) ~/ 2;
+      final RenderParagraph? paragraph = _para(mid);
+      if (paragraph == null) return null;
+      final double bottom =
+          paragraph.localToGlobal(Offset(0, paragraph.size.height)).dy;
+      if (bottom <= globalY) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    if (widget.page.isEmpty) return null;
+    if (low == widget.page.length) {
+      final ReaderBlock block = widget.page.last;
+      return (block, _plainForSpan(block).length - 1);
+    }
+    final RenderParagraph? paragraph = _para(low);
+    if (paragraph == null) return null;
+    final ReaderBlock block = widget.page[low];
+    final double y = paragraph.globalToLocal(Offset(0, globalY)).dy;
+    final int offset =
+        y <= 0 ? 0 : paragraph.getPositionForOffset(Offset(0, y)).offset;
+    return (block, (offset - 1).clamp(0, _plainForSpan(block).length - 1));
+  }
+
+  /// Global top of the line containing the target within a vertical paragraph.
+  double? bodyCharacterTop(int blockIndex, int bodyTextOffset) {
+    final RenderParagraph? paragraph = _para(blockIndex);
+    if (paragraph == null) return null;
+    final Offset caret = paragraph.getOffsetForCaret(
+      TextPosition(offset: bodyTextOffset + 1),
+      Rect.zero,
+    );
+    return paragraph.localToGlobal(caret).dy;
   }
 
   // ——————————— 章内偏移映射（划线用；与书签同一套「块长度空间」）———————————

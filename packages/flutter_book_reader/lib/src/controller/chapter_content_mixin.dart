@@ -1,6 +1,7 @@
 import '../chapter_lock.dart';
 import '../paginator.dart';
 import '../reader_config.dart';
+import 'chapter_offset_map.dart';
 import 'reader_controller_base.dart';
 
 /// 章节正文的按需加载、缓存与错误处理能力。
@@ -12,12 +13,23 @@ mixin ChapterContentMixin on ReaderControllerBase {
   static const int maxCachedChapters = 12;
 
   final Map<int, String> _bodies = <int, String>{};
+  final Map<int, ChapterOffsetMap> _offsetMaps = <int, ChapterOffsetMap>{};
   final Set<int> _loading = <int>{};
   final Set<int> _errors = <int>{};
+  bool _disposed = false;
   final Map<String, List<ReaderPage>> _pageCache = <String, List<ReaderPage>>{};
 
   /// 已加载的正文（未加载返回 null）。
   String? bodyOf(int index) => _bodies[index];
+
+  ChapterOffsetMap? offsetsOf(int index) {
+    final String? body = bodyOf(index);
+    if (body == null) return null;
+    final String indent = config.indent;
+    final ChapterOffsetMap? cached = _offsetMaps[index];
+    if (cached != null && cached.indentLength == indent.length) return cached;
+    return _offsetMaps[index] = ChapterOffsetMap(body, indent);
+  }
 
   /// 构造付费章解锁块所需的章节信息（字数取已加载正文长度，未加载则 0）。
   ReaderLockInfo lockInfoFor(int index) => ReaderLockInfo(
@@ -53,19 +65,28 @@ mixin ChapterContentMixin on ReaderControllerBase {
     _loading.add(index);
     _errors.remove(index);
     try {
-      _bodies[index] = await source.loadChapterBody(index);
+      final String body = await source.loadChapterBody(index);
+      if (_disposed) return;
+      _bodies[index] = body;
       _evictIfNeeded();
-      notifyListeners();
     } catch (_) {
+      if (_disposed) return;
       _errors.add(index);
-      notifyListeners();
     } finally {
       _loading.remove(index);
     }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   void replaceChapterBody(int index, String body) {
     _bodies[index] = body;
+    _offsetMaps.remove(index);
     _errors.remove(index);
     _pageCache.removeWhere((String key, _) => key.endsWith('|$index'));
     signature = '';
@@ -104,6 +125,7 @@ mixin ChapterContentMixin on ReaderControllerBase {
     for (final int k in candidates) {
       if (_bodies.length <= maxCachedChapters) break;
       _bodies.remove(k);
+      _offsetMaps.remove(k);
       _pageCache.removeWhere((String key, _) => key.endsWith('|$k'));
     }
   }

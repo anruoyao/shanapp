@@ -8,6 +8,7 @@ import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/widgets/pressable.dart';
@@ -21,9 +22,10 @@ import 'package:remixicon/remixicon.dart';
 /// hairline 分隔与「倒序 / 正序」切换；在此基础上补充章节搜索、网格 / 列表
 /// 视图切换、当前阅读章节高亮与一键定位。
 class ChapterListPage extends StatefulWidget {
-  const ChapterListPage(this.info, {super.key});
+  const ChapterListPage(this.info, {super.key, this.api});
 
   final BookInfo info;
+  final PlatformApi? api;
 
   @override
   State<ChapterListPage> createState() => _ChapterListPageState();
@@ -83,14 +85,16 @@ class _ChapterListPageState extends State<ChapterListPage> {
       return;
     }
     try {
-      final chapters = await PlatformApi.instance.allChapters(bookId);
-      final current = await _resolveCurrentIndex(chapters);
+      final chapters = await (widget.api ?? PlatformApi.instance).allChapters(
+        bookId,
+      );
       if (!mounted) return;
       setState(() {
         _chapters = chapters;
-        _currentIndex = current;
+        _currentIndex = -1;
         _loading = false;
       });
+      await _refreshCurrentIndex();
     } on PlatformApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -106,23 +110,51 @@ class _ChapterListPageState extends State<ChapterListPage> {
     }
   }
 
+  Future<void> _refreshCurrentIndex() async {
+    final chapters = _chapters;
+    final account = PlatformSession.account;
+    final current = await _resolveCurrentIndex(chapters);
+    if (!mounted ||
+        !identical(_chapters, chapters) ||
+        PlatformSession.account != account ||
+        current == _currentIndex) {
+      return;
+    }
+    setState(() => _currentIndex = current);
+  }
+
   /// 当前阅读位置对应的章节序号；目录为空或进度失效时返回 -1。
   Future<int> _resolveCurrentIndex(List<PlatformChapter> chapters) async {
     if (chapters.isEmpty) return -1;
-    var index =
-        (await BookRepository.instance.getById(_book.id))?.chapterIndex ??
-        _book.chapterIndex;
+    final account = PlatformSession.account;
+    if (account != null) {
+      final progress = await PlatformReaderProgressStore.refreshAccountProgress(
+        _book.id,
+        api: widget.api,
+      );
+      if (progress == null || progress.chapterId == 0) return -1;
+      return chapters.indexWhere((chapter) => chapter.id == progress.chapterId);
+    }
+    var index = -1;
+    try {
+      final local = await BookRepository.instance.getById(_book.id) ?? _book;
+      if (local.hasReadingProgress) index = local.chapterIndex;
+    } on Object {
+      // 优先显示仍可读取的本机锚点。
+    }
     try {
       final data = SpUtil.getObject(
         PlatformReaderProgressStore.keyFor(_book.id),
       );
+      if (data?['isTitlePage'] == true) return -1;
       final savedId = data?['chapterId'];
       if (savedId is String) {
         final mapped = chapters.indexWhere(
           (c) => PlatformConfig.chapterKey(_book.id, c.id) == savedId,
         );
-        if (mapped >= 0) index = mapped;
+        if (mapped >= 0) return mapped;
       }
+      index = (data?['chapterIndex'] as num?)?.toInt() ?? index;
     } on Object {
       // 进度锚点不可用时退回书架记录的章节序号。
     }
@@ -141,18 +173,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   Future<void> _openChapter(int index) async {
-    final book = await BookRepository.instance.getById(_book.id) ?? _book;
-    if (!mounted) return;
     await Routes.navigateTo(
       context,
       Routes.read,
-      params: {'read': jsonEncode(book), 'index': '$index'},
+      params: {'read': jsonEncode(_book), 'index': '$index'},
     );
-    if (!mounted || _chapters.isEmpty) return;
-    // 从阅读页返回后刷新「当前章节」高亮。
-    final current = await _resolveCurrentIndex(_chapters);
-    if (!mounted || current == _currentIndex) return;
-    setState(() => _currentIndex = current);
+    if (mounted) await _refreshCurrentIndex();
   }
 
   void _locateCurrent() {
@@ -252,9 +278,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   /// WAP `.novel-header`：红色标题条 + 《书名》目录 + 章节数 + 倒序 / 正序。
   Widget _header(AppPalette p, int visibleCount) {
     final name = _book.name.trim();
-    final count = _query.isEmpty
-        ? '共${_chapters.length}章'
-        : '匹配$visibleCount章';
+    final count = _query.isEmpty ? '共${_chapters.length}章' : '匹配$visibleCount章';
     return Container(
       key: _headerKey,
       color: p.sheet,
@@ -276,10 +300,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                count,
-                style: TextStyle(fontSize: 14, color: p.inkTertiary),
-              ),
+              Text(count, style: TextStyle(fontSize: 14, color: p.inkTertiary)),
               const SizedBox(width: 10),
               Pressable(
                 onTap: () => setState(() => _descending = !_descending),
@@ -592,10 +613,7 @@ class _LocateButton extends StatelessWidget {
           children: [
             Icon(RemixIcons.focus_line, size: 15, color: p.accent),
             const SizedBox(width: 5),
-            Text(
-              '当前章节',
-              style: TextStyle(fontSize: 12, color: p.inkSecondary),
-            ),
+            Text('当前章节', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
           ],
         ),
       ),
@@ -676,7 +694,11 @@ class _ErrorView extends StatelessWidget {
             Text(
               message,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, height: 1.6, color: p.inkSecondary),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.6,
+                color: p.inkSecondary,
+              ),
             ),
             const SizedBox(height: 14),
             TextButton(onPressed: onRetry, child: const Text('重新加载')),

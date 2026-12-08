@@ -1,4 +1,5 @@
 import '../paginator.dart';
+import '../reader_config.dart';
 import 'chapter_content_mixin.dart';
 import 'pagination_mixin.dart';
 import 'reader_controller_base.dart';
@@ -9,7 +10,13 @@ mixin ChapterNavigationMixin
   /// 加载某章。[atEnd] 为 true 时定位到该章最后一页（向前翻入）；
   /// [charOffset] 用于跳转到章内指定字符偏移（如书签），布局时据此定位到对应页。
   /// 返回横向 PageView 应使用的初始页索引（含 leading 偏移）。
-  int loadChapter(int index, {bool atEnd = false, int charOffset = 0}) {
+  int loadChapter(
+    int index, {
+    bool atEnd = false,
+    int charOffset = 0,
+    int? bodyOffset,
+    bool atTitle = false,
+  }) {
     final int clamped = index.clamp(0, chapterCount - 1);
     final int leadingOf = clamped > 0 ? 1 : 0;
     // 未解锁付费章只有首页：即便从下一章向前翻入（atEnd）也落到第一页，
@@ -21,9 +28,10 @@ mixin ChapterNavigationMixin
       if (p != null && p.isNotEmpty) start = p.length - 1;
     }
     chapterIndex = clamped;
-    onTitlePage = false; // 切章即离开扉页
+    onTitlePage = atTitle && clamped == 0 && hasTitlePage;
     // charOffset > 0（如书签跳转）时先置首页，布局时 updateViewport 据 charOffset 校正到目标页
     this.charOffset = charOffset;
+    bodyAnchor = onTitlePage ? 0 : bodyOffset;
     pendingAtEnd = atEnd && !locked;
     signature = '';
     pageIndex = start;
@@ -35,27 +43,39 @@ mixin ChapterNavigationMixin
 
   /// 定位到本章某页（点按/滑动跨页）。
   void goToPage(int index) {
-    onTitlePage = false;
     // 未解锁付费章只放行首页。
     final int maxIndex =
         currentChapterLocked ? 0 : (pages.isEmpty ? 0 : pages.length - 1);
-    pageIndex = index.clamp(0, maxIndex);
+    final int target = index.clamp(0, maxIndex);
+    if (!onTitlePage && target == pageIndex) return;
+    onTitlePage = false;
+    pageIndex = target;
     charOffset = startOffsetOfPage(pageIndex);
+    bodyAnchor = bodyStartOfPage(pageIndex);
     notifyListeners();
   }
 
   /// 停到扉页（第一章正文之前那一页）。
   void showTitlePage() {
     if (chapterIndex == 0 && hasTitlePage && !onTitlePage) {
+      if (config.flipType == FlipType.scrollVertical) {
+        loadChapter(0, atTitle: true);
+        return;
+      }
       onTitlePage = true;
       pageIndex = 0;
       charOffset = 0;
+      bodyAnchor = 0;
       notifyListeners();
     }
   }
 
   void nextPage() {
     if (onTitlePage) {
+      if (config.flipType == FlipType.scrollVertical) {
+        loadChapter(0);
+        return;
+      }
       onTitlePage = false; // 扉页 → 正文第一页
       notifyListeners();
     } else if (currentChapterLocked) {

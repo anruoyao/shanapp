@@ -31,12 +31,22 @@ mixin VerticalFlowMixin on ReaderControllerBase, ChapterContentMixin {
   }
 
   /// 纵向滚动时根据视口所处章节更新“当前章”。
-  void setCurrentChapter(int index) {
-    if (index != chapterIndex) {
-      chapterIndex = index;
-      signature = ''; // 切回横向模式时按当前章重新分页
-      prefetchAround(index);
-      notifyListeners();
+  void setCurrentChapter(int index, {bool atTitle = false, int? bodyOffset}) {
+    if (index == chapterIndex &&
+        atTitle == onTitlePage &&
+        (bodyOffset == null || bodyOffset == bodyAnchor)) {
+      return;
     }
+    final bool changedChapter = index != chapterIndex;
+    onTitlePage = atTitle;
+    chapterIndex = index;
+    final int anchor = bodyOffset ?? 0;
+    bodyAnchor = anchor;
+    charOffset = offsetsOf(index)?.toRendered(anchor) ?? 0;
+    signature = '';
+    if (changedChapter) {
+      prefetchAround(index);
+    }
+    notifyListeners();
   }
 }

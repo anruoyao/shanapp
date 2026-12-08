@@ -13,6 +13,7 @@ import 'package:book/reader/reader_preferences.dart';
 import 'package:book/reader/sample_reader_content.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/read_book.dart';
+import 'package:book/view/book/reader_title_page.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -73,6 +74,25 @@ void main() {
       );
       expect(widget.controller!.isReady, isTrue);
       expect(widget.controller!.chapterCount, 3);
+      expect(find.widgetWithText(ReaderTitlePage, book.name), findsOneWidget);
+      expect(find.text('开始阅读'), findsNothing);
+      expect(find.byTooltip('关闭阅读'), findsNothing);
+      expect(widget.controller!.position!.isTitlePage, isTrue);
+      await tester.flingFrom(
+        const Offset(340, 425),
+        const Offset(-230, 0),
+        900,
+      );
+      await tester.pumpAndSettle();
+      expect(widget.controller!.position!.isTitlePage, isFalse);
+      expect(widget.controller!.chapterIndex, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开示例'));
+      await tester.pumpAndSettle();
+      widget = tester.widget<reader.BookReader>(find.byType(reader.BookReader));
+      expect(widget.controller!.chapterIndex, 0);
+      expect(widget.controller!.position!.isTitlePage, isFalse);
       widget.controller!.goToChapter(1);
       await tester.pumpAndSettle();
       widget.controller!.nextPage();
@@ -183,6 +203,8 @@ void main() {
           child: MaterialApp(home: ReadBook(book, api: api)),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(340, 425));
       await tester.pumpAndSettle();
 
       final badge = find.text('1').hitTestable();

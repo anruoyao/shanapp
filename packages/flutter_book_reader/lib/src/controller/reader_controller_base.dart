@@ -58,8 +58,11 @@ abstract class ReaderControllerBase extends ChangeNotifier {
   /// 当前章是否为未解锁付费章。
   bool get currentChapterLocked => chapterLocked(chapterIndex);
 
-  /// 当前页在整章正文中的起始字符偏移（换字号后据此恢复位置）
+  /// 当前页在渲染块坐标中的起始偏移（用于书签、笔记及内部导航）。
   int charOffset = 0;
+
+  /// 当前进度锚点在原始正文中的偏移。null 表示待解析的渲染块偏移。
+  int? bodyAnchor;
 
   /// 由上一章向前翻入时需定位到最后一页
   bool pendingAtEnd = false;

@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../paginator.dart';
 import '../reader_config.dart';
 import 'chapter_content_mixin.dart';
+import 'chapter_offset_map.dart';
 import 'reader_controller_base.dart';
 
 /// 分页能力：把整章正文按当前排版切分为页，并在布局阶段维护当前章分页。
@@ -22,22 +23,13 @@ mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
       '|$chapterEndPageReserve';
 
   /// 整章按段落转成文本块（不分页，供纵向连续滚动模式渲染），排版与分页一致。
-  ReaderPage chapterBlocks(String body) {
-    final List<String> paragraphs = readerParagraphsOf(body);
-    return <ReaderBlock>[
-      for (int i = 0; i < paragraphs.length; i++)
-        ReaderBlock(
-          text: config.indent + paragraphs[i],
-          isParagraphStart: true,
-          paragraphIndex: i,
-        ),
-    ];
-  }
+  ReaderPage chapterBlocks(String body) =>
+      ChapterOffsetMap(body, config.indent).blocks;
 
   /// 取某章分页结果；正文未加载时返回 null 并触发加载。
   List<ReaderPage>? pagesFor(int index) {
-    final String? body = bodyOf(index);
-    if (body == null) {
+    final ChapterOffsetMap? offsets = offsetsOf(index);
+    if (offsets == null) {
       ensureLoaded(index);
       return null;
     }
@@ -45,7 +37,7 @@ mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
     return pageCache.putIfAbsent(
       key,
       () => Paginator.paginate(
-        paragraphs: readerParagraphsOf(body),
+        paragraphs: offsets.paragraphs,
         style: _bodyStyle,
         size: contentSize,
         textScaler: textScaler,
@@ -104,14 +96,24 @@ mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
 
     pages = current;
     signature = sig;
+    final ChapterOffsetMap offsets = offsetsOf(chapterIndex)!;
     if (pendingAtEnd) {
-      pageIndex = pages.isEmpty ? 0 : pages.length - 1;
+      pageIndex = pages.length - 1;
       pendingAtEnd = false;
+      bodyAnchor = bodyStartOfPage(pageIndex);
+    } else if (bodyAnchor case final int anchor) {
+      final int clamped = offsets.clampBodyOffset(anchor);
+      bodyAnchor = clamped;
+      pageIndex = pageIndexForOffset(offsets.toRendered(clamped));
     } else {
-      pageIndex = pageIndexForOffset(charOffset).clamp(0, pages.length - 1);
+      pageIndex = pageIndexForOffset(charOffset);
+      bodyAnchor = charOffset <= 0 ? 0 : offsets.toBody(charOffset);
     }
     // 未解锁付费章只放行首页：兜底钳到 0，避免 pageIndex 落在被隐藏的后续页。
-    if (currentChapterLocked) pageIndex = 0;
+    if (currentChapterLocked) {
+      pageIndex = 0;
+      bodyAnchor = 0;
+    }
     charOffset = startOffsetOfPage(pageIndex);
   }
 
@@ -149,6 +151,16 @@ mixin PaginationMixin on ReaderControllerBase, ChapterContentMixin {
   int get visiblePageCount => currentChapterLocked ? 1 : pages.length;
 
   int startOffsetOfPage(int index) => startOffsetOfPageIn(pages, index);
+
+  int bodyStartOfPage(int index) {
+    if (index <= 0 || index >= pages.length) return 0;
+    final ChapterOffsetMap? offsets = offsetsOf(chapterIndex);
+    if (offsets == null) return 0;
+    final ReaderPage page = pages[index];
+    return page.isEmpty
+        ? offsets.body.length
+        : offsets.bodyOffsetForBlock(page.first);
+  }
 
   /// 给定任意章节的 [pgs]，计算第 [index] 页首字符的章内偏移（划线/书签锚点用）。
   int startOffsetOfPageIn(List<ReaderPage> pgs, int index) {

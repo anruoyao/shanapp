@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:book/common/screen.dart';
-import 'package:book/data/repositories/book_repository.dart';
 import 'package:book/common/app_colors.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/model/shelf_model.dart';
+import 'package:book/platform/platform_config.dart';
+import 'package:book/platform/platform_session.dart';
+import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/widgets/has_update_icon_img.dart';
@@ -178,8 +180,24 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
   }
 
   String _progressLabel(Book book) {
+    final account = PlatformSession.account;
+    if (account != null && book.sourceUrl == PlatformConfig.sourceUrl) {
+      final saved = PlatformReaderProgressStore.cachedAccountProgress(
+        book.id,
+        account.id,
+      );
+      if (saved == null || saved.chapterId == 0) return '未开始阅读';
+      final chapter = PlatformReaderProgressStore.cachedAccountChapter(
+        book.id,
+        account.id,
+      ).trim();
+      return chapter.isEmpty ? '继续阅读' : '读到 · $chapter';
+    }
+    if (!PlatformReaderProgressStore.hasCachedProgress(book.id, book: book)) {
+      return '未开始阅读';
+    }
     final chapter = book.readingChapter.trim();
-    return chapter.isEmpty ? '未开始阅读' : '读到 · $chapter';
+    return chapter.isEmpty ? '继续阅读' : '读到 · $chapter';
   }
 
   String _authorLabel(Book book) {
@@ -235,29 +253,14 @@ class _BooksWidgetState extends ConsumerState<BooksWidget> {
     );
   }
 
-  Future<void> readBook(Book b) async {
-    // Prefer durable DB progress over possibly-stale in-memory shelf object.
-    Book openBook = b;
-    try {
-      final dbBook = await BookRepository.instance.getById(b.id);
-      if (dbBook != null) {
-        openBook = dbBook;
-        // Keep shelf row in sync for labels / next open.
-        b.chapterIndex = dbBook.chapterIndex;
-        b.pageIndex = dbBook.pageIndex;
-        b.scrollOffset = dbBook.scrollOffset;
-        if (dbBook.readingChapter.isNotEmpty) {
-          b.readingChapter = dbBook.readingChapter;
-        }
-      }
-    } catch (_) {}
-    if (!mounted) return;
-    Routes.navigateTo(
+  Future<void> readBook(Book book) async {
+    final reader = Routes.navigateTo(
       context,
       Routes.read,
-      params: {'read': jsonEncode(openBook)},
+      params: {'read': jsonEncode(book)},
     );
-    _shelfModel.sort(b.id);
+    await _shelfModel.sort(book.id);
+    await reader;
   }
 
   Widget getBookItemView(int i, double coverW, double coverH) {

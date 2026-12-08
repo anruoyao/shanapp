@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../chapter_end.dart';
+import '../controller/chapter_offset_map.dart';
 import '../paginator.dart';
 import '../reader_labels.dart';
 import '../widgets/page_frame.dart';
@@ -26,9 +27,19 @@ class VerticalReader extends ReaderModeView {
 
 class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     with SingleTickerProviderStateMixin {
-  final ScrollController _scrollController = ScrollController();
+  ScrollController? _scroll;
+  double _titleExtent = 0;
+
+  bool get _hasTitle =>
+      controller.hasTitlePage && controller.flowChapters.first == 0;
   final GlobalKey _listKey = GlobalKey();
   final Map<int, GlobalKey> _sectionKeys = <int, GlobalKey>{};
+  final Map<int, GlobalKey<ReaderProseState>> _proseKeys = {};
+  Object? _layout;
+  bool _restoreAfterLoad = false;
+  bool _restoring = true;
+  bool _captureScheduled = false;
+  bool _prependPending = false;
 
   /// 自动阅读：按速度平滑向下滚（约「一屏 / autoTurnInterval」）。
   late final Ticker _autoTicker = createTicker(_onAutoTick);
@@ -58,24 +69,25 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   }
 
   void _onAutoTick(Duration elapsed) {
-    if (!_scrollController.hasClients) return;
+    final ScrollController? scroll = _scroll;
+    if (_restoring || scroll == null || !scroll.hasClients) return;
     final double dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     _lastTick = elapsed;
     if (dt <= 0) return;
-    final ScrollPosition pos = _scrollController.position;
+    final ScrollPosition pos = scroll.position;
     final double secs = controller.autoTurnInterval.inMilliseconds / 1000.0;
     // 速度：约「一屏 / 间隔」像素每秒。
     final double speed =
         secs > 0 ? pos.viewportDimension / secs : pos.viewportDimension;
     final double next = pos.pixels + speed * dt;
     if (next >= pos.maxScrollExtent) {
-      _scrollController.jumpTo(pos.maxScrollExtent);
+      scroll.jumpTo(pos.maxScrollExtent);
       // 到底且已是最后一章：停止自动阅读；否则 _onScroll 会自动接入下一章继续。
       if (controller.flowChapters.last >= controller.chapterCount - 1) {
         controller.setAutoTurning(false);
       }
     } else {
-      _scrollController.jumpTo(next);
+      scroll.jumpTo(next);
     }
   }
 
@@ -83,67 +95,158 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   void dispose() {
     _autoTicker.dispose();
     controller.removeListener(_syncAutoScroll);
-    _scrollController.dispose();
+    _scroll?.dispose();
     super.dispose();
   }
 
   bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    if (_restoring || _prependPending) return false;
     final ScrollMetrics m = n.metrics;
     if (m.pixels >= m.maxScrollExtent - 800) {
       controller.appendNextFlowChapter();
     }
     if (m.pixels <= 400) {
       final int? inserted = controller.prependPrevFlowChapter();
-      if (inserted != null) _compensateForPrepend(inserted, m.pixels);
+      if (inserted != null) {
+        _compensateForPrepend(inserted, m.pixels);
+        return false;
+      }
     }
-    // 章节判定要对每个已装入章做 RenderBox 查询，而滚动通知（尤其自动滚动）每帧都来。
-    // 按滚动距离节流：移动不足半屏内容不重算，标题/进度的更新延迟人眼不可感。
-    if ((m.pixels - _lastChapterCheckPx).abs() >= _chapterCheckStride) {
-      _lastChapterCheckPx = m.pixels;
-      _updateCurrentChapter();
+    final bool atTitle = _hasTitle && m.pixels < _titleExtent - 0.5;
+    if (n is ScrollEndNotification ||
+        atTitle != controller.onTitlePage ||
+        (m.pixels - _lastChapterCheckPx).abs() >= _chapterCheckStride) {
+      _scheduleCapture();
     }
     return false;
   }
 
   /// 头部插入章节后，把滚动位置整体下移其高度，保持原本阅读处不动。
   void _compensateForPrepend(int idx, double before) {
+    _prependPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      final RenderBox? box =
-          _sectionKeys[idx]?.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null) return;
-      _scrollController.jumpTo(before + box.size.height);
+      if (!mounted) return;
+      final ScrollController? scroll = _scroll;
+      final RenderBox? box = _sectionBox(idx);
+      if (scroll != null && scroll.hasClients && box != null) {
+        final double title = idx == 0 && _hasTitle ? _titleExtent : 0;
+        scroll.jumpTo(before + box.size.height + title);
+      }
+      _prependPending = false;
+      _capturePosition();
     });
   }
 
-  /// 依据视口顶部落在哪一章的区块，更新“当前章”。
-  void _updateCurrentChapter() {
-    final RenderBox? listBox =
-        _listKey.currentContext?.findRenderObject() as RenderBox?;
-    if (listBox == null) return;
-    final double viewportTop = listBox.localToGlobal(Offset.zero).dy;
+  RenderBox? _sectionBox(int index) {
+    final RenderObject? box =
+        _sectionKeys[index]?.currentContext?.findRenderObject();
+    return box is RenderBox && box.hasSize ? box : null;
+  }
 
-    int current = controller.flowChapters.first;
-    for (final int idx in controller.flowChapters) {
-      final RenderBox? box =
-          _sectionKeys[idx]?.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null) continue;
-      if (box.localToGlobal(Offset.zero).dy <= viewportTop + 8) {
-        current = idx;
-      } else {
-        break;
-      }
+  double? get _viewportTop {
+    final RenderObject? box = _listKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero).dy
+        : null;
+  }
+
+  void _scheduleCapture() {
+    if (_captureScheduled) return;
+    _captureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _captureScheduled = false;
+      if (mounted) _capturePosition();
+    });
+  }
+
+  void _capturePosition() {
+    final ScrollController? scroll = _scroll;
+    final double? top = _viewportTop;
+    if (_restoring ||
+        _prependPending ||
+        scroll == null ||
+        !scroll.hasClients ||
+        top == null) {
+      return;
     }
-    controller.setCurrentChapter(current);
+    final double pixels = scroll.position.pixels;
+    _lastChapterCheckPx = pixels;
+    if (_hasTitle && pixels < _titleExtent - 0.5) {
+      controller.setCurrentChapter(0, atTitle: true);
+      return;
+    }
+
+    int? current;
+    for (final int idx in controller.flowChapters) {
+      final RenderBox? box = _sectionBox(idx);
+      if (box == null) continue;
+      current ??= idx;
+      if (box.localToGlobal(Offset.zero).dy > top + 1) break;
+      current = idx;
+    }
+    if (current == null) return;
+    final ReaderProseState? prose = _proseKeys[current]?.currentState;
+    final ChapterOffsetMap? offsets = controller.offsetsOf(current);
+    final (ReaderBlock, int)? character = prose?.bodyCharacterAt(top + 1);
+    final double? bodyTop = prose?.bodyCharacterTop(0, 0);
+    final int offset = character != null &&
+            offsets != null &&
+            bodyTop != null &&
+            top + 1 >= bodyTop
+        ? offsets.bodyOffsetForBlock(character.$1, bodyTextOffset: character.$2)
+        : 0;
+    _restoreAfterLoad = false;
+    controller.setCurrentChapter(current, bodyOffset: offset);
+  }
+
+  void _restorePosition() {
+    if (!mounted || !_restoring) return;
+    final ScrollController? scroll = _scroll;
+    final double? top = _viewportTop;
+    if (scroll == null || !scroll.hasClients || top == null) return;
+    final position = controller.position;
+    final int idx = position.chapterIndex;
+    double delta;
+    if (position.isTitlePage) {
+      delta = -scroll.position.pixels;
+    } else {
+      final RenderBox? section = _sectionBox(idx);
+      if (section == null) return;
+      double target = section.localToGlobal(Offset.zero).dy;
+      if (position.charOffset > 0 && !controller.currentChapterLocked) {
+        final ChapterOffsetMap? offsets = controller.offsetsOf(idx);
+        if (offsets == null && !controller.hasError(idx)) return;
+        final (int, int)? character =
+            offsets?.visibleCharacterAt(position.charOffset);
+        if (character != null) {
+          final double? line = _proseKeys[idx]?.currentState?.bodyCharacterTop(
+                character.$1,
+                character.$2,
+              );
+          if (line == null) return;
+          target = line;
+        }
+      }
+      delta = target - top;
+    }
+    final ScrollPosition metrics = scroll.position;
+    final double destination = (metrics.pixels + delta).clamp(
+      metrics.minScrollExtent,
+      metrics.maxScrollExtent,
+    );
+    if ((destination - metrics.pixels).abs() >= 1) scroll.jumpTo(destination);
+    _lastChapterCheckPx = destination;
+    _restoreAfterLoad =
+        controller.bodyOf(idx) == null && position.charOffset > 0;
+    _restoring = false;
   }
 
   @override
   Widget build(BuildContext context) {
     final ReaderLabels labels = ReaderLabels.of(context);
     final int count = controller.flowChapters.length;
-    // 全书开头（第 0 章在流首）时，顶部插入扉页，随内容一起滚动。
-    final bool showTitle =
-        controller.hasTitlePage && controller.flowChapters.first == 0;
+    final bool showTitle = _hasTitle;
     final int lead = showTitle ? 1 : 0;
     // 连续滚动模式：顶部当前章节信息、底部章节进度为固定信息栏（中间列表滚动）。
     return GestureDetector(
@@ -164,26 +267,63 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
             ),
           ),
           Expanded(
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _onScroll,
-              // builder 惰性构建，滚出视口的章节会被回收，避免 RenderObject 无限驻留
-              child: ListView.builder(
-                key: _listKey,
-                controller: _scrollController,
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.only(
-                  left: pagePadding.left,
-                  right: pagePadding.right,
-                ),
-                itemCount: count + 1 + lead,
-                itemBuilder: (BuildContext context, int i) {
-                  if (showTitle && i == 0) return _titleSection(context);
-                  final int j = i - lead;
-                  return j < count
-                      ? _section(context, controller.flowChapters[j], labels)
-                      : _footer(labels);
-                },
-              ),
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) {
+                _titleExtent = constraints.maxHeight;
+                final Object layout = (
+                  constraints.biggest,
+                  config.textStyle,
+                  config.strut,
+                  config.indent,
+                  config.paragraphSpacing,
+                  config.textAlign,
+                  MediaQuery.textScalerOf(context),
+                  Localizations.maybeLocaleOf(context),
+                );
+                if (_layout != layout) {
+                  _layout = layout;
+                  _restoring = true;
+                }
+                final String? body = controller.bodyOf(controller.chapterIndex);
+                if (_restoreAfterLoad && body != null) {
+                  _restoring = true;
+                }
+                if (_restoring) {
+                  WidgetsBinding.instance
+                      .addPostFrameCallback((_) => _restorePosition());
+                }
+                final ScrollController scroll = _scroll ??= ScrollController(
+                  initialScrollOffset:
+                      showTitle && !controller.onTitlePage ? _titleExtent : 0,
+                  keepScrollOffset: false,
+                );
+                return NotificationListener<ScrollNotification>(
+                  onNotification: _onScroll,
+                  child: ListView.builder(
+                    key: _listKey,
+                    controller: scroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.only(
+                      left: pagePadding.left,
+                      right: pagePadding.right,
+                    ),
+                    itemCount: count + 1 + lead,
+                    itemBuilder: (BuildContext context, int i) {
+                      if (showTitle && i == 0) {
+                        return SizedBox(
+                          height: _titleExtent,
+                          child: controller.titlePageBuilder!(context, theme),
+                        );
+                      }
+                      final int j = i - lead;
+                      return j < count
+                          ? _section(
+                              context, controller.flowChapters[j], labels)
+                          : _footer(labels);
+                    },
+                  ),
+                );
+              },
             ),
           ),
           Padding(
@@ -206,19 +346,10 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     );
   }
 
-  /// 竖滚模式下的扉页：约占一屏高，随内容向上滚出。
-  Widget _titleSection(BuildContext context) {
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.82,
-      child: controller.titlePageBuilder!(context, theme),
-    );
-  }
-
   Widget _section(BuildContext context, int idx, ReaderLabels labels) {
     final bool isFirst = idx == controller.flowChapters.first;
-    final String? body = controller.bodyOf(idx);
-    return Column(
-      key: _sectionKeys.putIfAbsent(idx, () => GlobalKey()),
+    final ReaderPage? body = controller.offsetsOf(idx)?.blocks;
+    final Widget section = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         if (!isFirst) ...<Widget>[
@@ -253,6 +384,13 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
         const SizedBox(height: 24),
       ],
     );
+    return ConstrainedBox(
+      key: _sectionKeys.putIfAbsent(idx, () => GlobalKey()),
+      // 第一章较短时也能将扉页完全滚出视口。
+      constraints:
+          BoxConstraints(minHeight: idx == 0 && _hasTitle ? _titleExtent : 0),
+      child: section,
+    );
   }
 
   /// 付费章预览取多少字（连续滚动无分页，用定长预览近似「第一页」）。
@@ -271,7 +409,7 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   }
 
   Widget _sectionBody(
-      BuildContext context, int idx, String? body, ReaderLabels labels) {
+      BuildContext context, int idx, ReaderPage? body, ReaderLabels labels) {
     // 未解锁付费章：显示开头一段预览 + 解锁块（连续滚动无“页”，取定长预览作“部分内容”）。
     if (controller.chapterLocked(idx) &&
         controller.chapterLockBuilder != null) {
@@ -285,7 +423,7 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           ReaderProse(
-            page: _lockedPreview(controller.chapterBlocks(body)),
+            page: _lockedPreview(body),
             config: config,
             chapterIndex: idx,
             chapterTitle: controller.chapterTitleAt(idx),
@@ -296,7 +434,8 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     }
     if (body != null) {
       return ReaderProse(
-        page: controller.chapterBlocks(body),
+        key: _proseKeys.putIfAbsent(idx, () => GlobalKey<ReaderProseState>()),
+        page: body,
         config: config,
         chapterIndex: idx,
         chapterTitle: controller.chapterTitleAt(idx),

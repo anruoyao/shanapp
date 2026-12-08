@@ -34,8 +34,6 @@ void main() {
         path,
         factory: databaseFactoryFfi,
       );
-      await old.execute('DROP TABLE shelf_entries');
-      await old.setVersion(2);
       final legacy = BookRepository(database: Future.value(old));
       await legacy.ensureExists(_book(5));
       await legacy.ensureExists(Book(id: 'sample', name: '本地读物'));
@@ -52,12 +50,15 @@ void main() {
         'book_id': 'shbook:5',
         'body': '缓存正文',
       });
+      await old.execute('DROP TABLE shelf_entries');
+      await old.execute('ALTER TABLE books DROP COLUMN status');
+      await old.setVersion(2);
       await old.close();
 
       final db = await ReaderDatabase.openAt(path, factory: databaseFactoryFfi);
       addTearDown(db.close);
       final books = BookRepository(database: Future.value(db));
-      expect(await db.getVersion(), 3);
+      expect(await db.getVersion(), 4);
       expect(
         (await books.getShelf(0)).map((book) => book.id),
         unorderedEquals(['shbook:5', 'sample', 'shbook:invalid']),
@@ -75,6 +76,14 @@ void main() {
       expect((await books.getById('shbook:5'))!.chapterIndex, 7);
       expect((await books.getById('shbook:5'))!.pageIndex, 3);
       expect((await db.query('chapters')).single['body'], '缓存正文');
+      expect((await books.getById('shbook:5'))!.status, isEmpty);
+      await books.applyCloudShelf(100, [_book(5)..status = '完结']);
+      expect(
+        (await books.getShelf(
+          100,
+        )).firstWhere((book) => book.id == 'shbook:5').status,
+        '完结',
+      );
     },
   );
 
@@ -183,6 +192,44 @@ void main() {
       expect(requests.where((r) => r.method == 'POST'), isNotEmpty);
     },
   );
+
+  test('signed-in shelf excludes guest chapter history', () async {
+    final db = await ReaderDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(db.close);
+    final books = BookRepository(database: Future.value(db));
+    final book = _book(7);
+    await books.addToShelf(0, book);
+    await books.saveProgress(
+      bookId: book.id,
+      chapterIndex: 3,
+      pageIndex: 1,
+      readingChapter: '访客阅读位置',
+    );
+    final api = _api((request) {
+      if (request.method == 'POST') {
+        return _ok({'account_id': 100, 'unavailable_ids': []});
+      }
+      return _snapshot(100, [7]);
+    });
+    final model = ShelfModel(books: books, api: api);
+    addTearDown(model.dispose);
+    await model.refreshShelf();
+    expect(model.shelf.single.readingChapter, '访客阅读位置');
+
+    await PlatformSession.save(
+      token: 'account-a',
+      user: PlatformUser(ucode: 100),
+    );
+    await model.refreshShelf();
+    await model.syncShelf();
+    final accountBook = model.shelf.single;
+    expect(accountBook.id, book.id);
+    expect(accountBook.hasReadingProgress, isFalse);
+    expect((await books.getById(book.id))?.readingChapter, '访客阅读位置');
+  });
 
   test(
     'an in-flight snapshot cannot be shown after switching accounts',

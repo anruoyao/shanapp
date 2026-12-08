@@ -10,6 +10,7 @@ class Book {
   String author;
   String coverUrl;
   String category;
+  String status;
   String description;
 
   /// Chapter currently being read (display title).
@@ -17,6 +18,12 @@ class Book {
 
   /// Newest chapter title known for the book.
   String latestChapter;
+
+  bool get hasReadingProgress =>
+      readingChapter.trim().isNotEmpty ||
+      chapterIndex > 0 ||
+      pageIndex > 0 ||
+      scrollOffset > 0;
 
   int chapterIndex;
   int pageIndex;
@@ -54,6 +61,7 @@ class Book {
     this.author = '',
     this.coverUrl = '',
     this.category = '',
+    this.status = '',
     this.description = '',
     this.readingChapter = '',
     this.latestChapter = '',
@@ -74,6 +82,7 @@ class Book {
         author = '',
         coverUrl = '',
         category = '',
+        status = '',
         description = '',
         readingChapter = '',
         latestChapter = '',
@@ -93,6 +102,7 @@ class Book {
         name = '',
         author = '',
         category = '',
+        status = '',
         description = '',
         readingChapter = '',
         latestChapter = '',

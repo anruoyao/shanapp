@@ -14,6 +14,7 @@ import 'progress/reader_progress_store.dart';
 class BookReaderController extends ChangeNotifier {
   ReadingController? _rc;
   VoidCallback? _hideMenu;
+  Future<void> Function()? _openCatalog;
   void Function(int chapterIndex, String sentence)? _markReading;
   VoidCallback? _clearReading;
   VoidCallback? _toggleBookmarkFn;
@@ -78,12 +79,14 @@ class BookReaderController extends ChangeNotifier {
   /// 跳转到某章（章首）。
   void goToChapter(int index) => _rc?.loadChapter(index);
 
-  /// 跳转到指定位置（章 + 章内偏移），如跳到某条书签 / 划线处。
-  void goToPosition(ReadingPosition pos) =>
-      _rc?.loadChapter(pos.chapterIndex, charOffset: pos.charOffset);
+  /// 跳转到指定进度（章 + 原始正文的 UTF-16 偏移）。
+  void goToPosition(ReadingPosition pos) => _rc?.goToPosition(pos);
 
   /// 收起阅读器菜单（顶/底栏）。宿主进入听书等沉浸态时可调用。
   void closeMenu() => _hideMenu?.call();
+
+  /// 打开阅读器内的目录和笔记。
+  Future<void> openCatalog() async => await _openCatalog?.call();
 
   /// 跟读高亮：在指定章的正文里定位 [sentence] 并高亮，同时自动翻到它所在页。
   /// 听书时逐句调用即可实现「读到哪高亮到哪、跨页自动翻」。
@@ -138,6 +141,9 @@ class BookReaderController extends ChangeNotifier {
   @internal
   void bindMenuHider(VoidCallback? hide) => _hideMenu = hide;
 
+  @internal
+  void bindCatalogOpener(Future<void> Function()? open) => _openCatalog = open;
+
   /// 由 BookReader 注入跟读高亮的具体实现。
   @internal
   void bindReadingMarker(
@@ -187,6 +193,7 @@ class BookReaderController extends ChangeNotifier {
     _disposed = true;
     _rc = null;
     _hideMenu = null;
+    _openCatalog = null;
     _markReading = null;
     _clearReading = null;
     _toggleBookmarkFn = null;

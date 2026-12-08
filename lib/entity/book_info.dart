@@ -114,6 +114,7 @@ class BookInfo {
       author: author,
       coverUrl: coverUrl,
       category: category,
+      status: status,
       description: description,
       latestChapter: latestChapter,
       updatedAt: updatedAt,

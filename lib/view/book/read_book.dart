@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:book/common/app_log.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_content_repository.dart';
+import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
 import 'package:book/reader/novel_content_repository.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
@@ -11,6 +13,7 @@ import 'package:book/reader/reader_preferences.dart';
 import 'package:book/reader/sample_reader_content.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/paragraph_comment_sheet.dart';
+import 'package:book/view/book/reader_title_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_book_reader/flutter_book_reader.dart' as reader;
@@ -57,6 +60,17 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   Timer? _settingsTimer;
   bool _closing = false;
   bool _canPop = false;
+  Future<PlatformBookDetail?>? _titleDetails;
+
+  bool _canSavePosition() {
+    final position = _controller.position;
+    if (position == null) return false;
+    if (position.isTitlePage) return true;
+    if (_config.flipType == reader.FlipType.scrollVertical) {
+      return _controller.chapterBody(position.chapterIndex) != null;
+    }
+    return _controller.isReady;
+  }
 
   @override
   void initState() {
@@ -72,10 +86,39 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     _progress = PlatformReaderProgressStore(
       source: _source,
       books: ref.read(readerBookRepositoryProvider),
-      canSave: () => _controller.isReady,
+      api: _api,
+      canSave: _canSavePosition,
       onSaved: (progress) {
         if (mounted) shelf.updReadBookProcess(progress);
       },
+    );
+  }
+
+  Future<PlatformBookDetail?> _loadTitleDetails() async {
+    final book = widget.book;
+    if (book.sourceUrl != PlatformConfig.sourceUrl) return null;
+    final id = PlatformConfig.bookIdOf(
+      book.bookUrl.trim().isEmpty ? book.id : book.bookUrl,
+    );
+    if (id == null || id <= 0) return null;
+    try {
+      return await _api.book(id);
+    } on PlatformApiException catch (error) {
+      AppLog.w('Reader', 'book details unavailable', error: error);
+      return null;
+    }
+  }
+
+  Widget _buildTitlePage(BuildContext context, reader.ReaderTheme theme) {
+    return FutureBuilder<PlatformBookDetail?>(
+      future: _titleDetails ??= _loadTitleDetails(),
+      builder: (context, snapshot) => ReaderTitlePage(
+        book: widget.book,
+        theme: theme,
+        chapterCount: _controller.chapterCount,
+        detail: snapshot.data,
+        onCatalog: () => unawaited(_controller.openCatalog()),
+      ),
     );
   }
 
@@ -97,7 +140,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   @override
   void dispose() {
     final position = _controller.position;
-    if (_controller.isReady && position != null) {
+    if (position != null) {
       unawaited(_progress.save(widget.book.id, position));
     }
     _settingsTimer?.cancel();
@@ -114,7 +157,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     _closing = true;
     try {
       final position = _controller.position;
-      if (_controller.isReady && position != null) {
+      if (position != null) {
         await _progress.save(widget.book.id, position);
       }
       await _progress.flush();
@@ -165,6 +208,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   }
 
   void _onPositionChanged(reader.ReadingPosition position) {
+    if (position.isTitlePage) return;
     final chapter = position.chapterIndex;
     if (_lastParagraphChapter == chapter ||
         _controller.chapterBody(chapter) == null) {
@@ -422,6 +466,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           commentsRefresh: _commentsRefresh,
           labels: reader.ReaderLabels.forLanguageCode('zh'),
           startChapter: widget.chapterIndex,
+          titlePageBuilder: _buildTitlePage,
           showSystemBarsWithMenu: false,
           onTextAction: (action, selection) {
             unawaited(

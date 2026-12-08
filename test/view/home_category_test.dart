@@ -230,8 +230,8 @@ void main() {
     await tester.pump();
     expect(find.text('354'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('立即阅读'));
-    expect(find.text('立即阅读'), findsOneWidget);
+    await tester.ensureVisible(find.text('开始阅读'));
+    expect(find.text('开始阅读'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -21,6 +21,58 @@ String platformStr(Object? value) => value == null ? '' : value.toString();
 bool platformBool(Object? value) =>
     value == true || value == 1 || value == '1' || value == 'true';
 
+/// Shared App/Web reading anchor. Offset counts UTF-16 code units in the
+/// canonical chapter body; chapter 0 is the title page.
+class PlatformReadingProgress {
+  const PlatformReadingProgress({
+    required this.bookId,
+    required this.chapterId,
+    required this.offset,
+    required this.updatedAt,
+  });
+
+  final int bookId;
+  final int chapterId;
+  final int offset;
+  final int updatedAt;
+
+  static PlatformReadingProgress? tryParse(Object? value, int bookId) {
+    if (value is! Map || value['book_id'] != bookId) return null;
+    final chapterId = value['chapter_id'];
+    final offset = value['offset'];
+    final updatedAt = value['updated_at'];
+    if (chapterId is! int ||
+        chapterId < 0 ||
+        offset is! int ||
+        offset < 0 ||
+        (chapterId == 0 && offset != 0) ||
+        updatedAt is! int ||
+        updatedAt < 0) {
+      return null;
+    }
+    return PlatformReadingProgress(
+      bookId: bookId,
+      chapterId: chapterId,
+      offset: offset,
+      updatedAt: updatedAt,
+    );
+  }
+
+  Map<String, int> toJson() => {
+    'book_id': bookId,
+    'chapter_id': chapterId,
+    'offset': offset,
+    'updated_at': updatedAt,
+  };
+}
+
+class PlatformReadingProgressResult {
+  const PlatformReadingProgressResult({this.progress, this.deletedAt});
+
+  final PlatformReadingProgress? progress;
+  final int? deletedAt;
+}
+
 /// 书城 / 搜索 / 榜单通用书籍卡片。
 class PlatformBook {
   PlatformBook({
@@ -99,6 +151,7 @@ class PlatformBook {
     author: author,
     coverUrl: cover,
     category: category,
+    status: state,
     description: description,
     latestChapter: latestChapter,
     updatedAt: updateTime,

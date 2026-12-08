@@ -208,6 +208,7 @@ class _BookReaderState extends State<BookReader>
   /// 上次计时所处的位置；位置一变（含手动翻页）就从 0 重新计时。
   int _autoTurnChapter = -1;
   int _autoTurnPage = -1;
+  bool _autoTurnOnTitlePage = false;
 
   /// 底部自动阅读入口是否已收起为「纯文字」态。
   /// 刚开启自动阅读时为按钮态；自动翻过一页后收起成文字，点文字再展开回按钮。
@@ -263,10 +264,12 @@ class _BookReaderState extends State<BookReader>
       _autoTurnCtrl.duration = c.autoTurnInterval;
       // 位置变化（含手动翻页 / 滑动 / 仿真翻页）→ 从 0 重新计时；
       // 位置未变（如菜单开合）→ 从当前进度续算，避免无谓重置。
-      final bool posChanged =
-          c.chapterIndex != _autoTurnChapter || c.pageIndex != _autoTurnPage;
+      final bool posChanged = c.chapterIndex != _autoTurnChapter ||
+          c.pageIndex != _autoTurnPage ||
+          c.onTitlePage != _autoTurnOnTitlePage;
       _autoTurnChapter = c.chapterIndex;
       _autoTurnPage = c.pageIndex;
+      _autoTurnOnTitlePage = c.onTitlePage;
       if (posChanged) {
         _autoTurnCtrl.forward(from: 0);
       } else if (!_autoTurnCtrl.isAnimating) {
@@ -329,10 +332,12 @@ class _BookReaderState extends State<BookReader>
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller?.attach(null);
       oldWidget.controller?.bindMenuHider(null);
+      oldWidget.controller?.bindCatalogOpener(null);
       oldWidget.controller?.bindReadingMarker(null, null);
       oldWidget.controller?.bindBookmark(null, null);
       widget.controller?.attach(_controller);
       widget.controller?.bindMenuHider(() => _menuVisible.value = false);
+      widget.controller?.bindCatalogOpener(_openCatalog);
       widget.controller?.bindReadingMarker(_markReading, _clearReadingMark);
       widget.controller?.bindBookmark(_toggleBookmark, () => _isBookmarked);
       widget.controller?.setMenuVisible(_menuVisible.value);
@@ -364,25 +369,31 @@ class _BookReaderState extends State<BookReader>
           : (saved?.charOffset ?? 0);
 
       if (!mounted) return;
+      final bool useRenderedOffset =
+          widget.startChapter != null || saved?.isLegacyOffset == true;
       final ReadingController controller = ReadingController(
         source: widget.source,
         manifest: manifest,
         config: _config,
         startChapter: start,
-        startCharOffset: offset,
+        startCharOffset: useRenderedOffset ? offset : 0,
+        startBodyOffset: useRenderedOffset ? null : offset,
       );
       controller.titlePageBuilder = widget.titlePageBuilder;
       controller.isChapterLocked = widget.isChapterLocked;
       controller.chapterLockBuilder = widget.chapterLockBuilder;
       controller.chapterEndBuilder = widget.chapterEndBuilder;
       controller.chapterEndReserve = widget.chapterEndReserve;
-      // 从全书开头（第 0 章、偏移 0）打开时先展示扉页；从书中续读则直接进正文。
-      controller.onTitlePage =
-          widget.titlePageBuilder != null && start == 0 && offset == 0;
+      final isAtBookStart =
+          start == 0 && offset == 0 && widget.startChapter == null;
+      controller.onTitlePage = widget.titlePageBuilder != null &&
+          isAtBookStart &&
+          (saved?.isTitlePage ?? true);
       _lastChapter = controller.chapterIndex;
       controller.addListener(_onControllerChanged);
       widget.controller?.attach(controller);
       widget.controller?.bindMenuHider(() => _menuVisible.value = false);
+      widget.controller?.bindCatalogOpener(_openCatalog);
       widget.controller?.bindReadingMarker(_markReading, _clearReadingMark);
       widget.controller?.bindBookmark(_toggleBookmark, () => _isBookmarked);
       widget.controller?.setMenuVisible(_menuVisible.value);
@@ -437,6 +448,7 @@ class _BookReaderState extends State<BookReader>
     widget.lockRefresh?.removeListener(_onLockRefresh);
     _menuVisible.removeListener(_syncMenuToController);
     widget.controller?.bindMenuHider(null);
+    widget.controller?.bindCatalogOpener(null);
     widget.controller?.bindReadingMarker(null, null);
     widget.controller?.bindBookmark(null, null);
     widget.controller?.attach(null);
@@ -520,9 +532,11 @@ class _BookReaderState extends State<BookReader>
         ),
       ),
     );
-    if (picked != null) {
+    if (mounted && picked != null) {
       // 章节：跳到章首（charOffset 0）；书签：跳到章内指定偏移
-      if (picked.charOffset > 0 || picked.chapterIndex != c.chapterIndex) {
+      if (c.onTitlePage ||
+          picked.charOffset > 0 ||
+          picked.chapterIndex != c.chapterIndex) {
         c.loadChapter(picked.chapterIndex, charOffset: picked.charOffset);
       }
     }
@@ -678,7 +692,11 @@ class _BookReaderState extends State<BookReader>
           );
 
           if (_config.flipType == FlipType.scrollVertical) {
-            return VerticalReader(controller: c, onTapToggleMenu: _toggleMenu);
+            return VerticalReader(
+              key: ObjectKey(c.flowChapters),
+              controller: c,
+              onTapToggleMenu: _toggleMenu,
+            );
           }
 
           // 传入“实际渲染解析出的样式与地区”：分页度量必须与屏幕渲染完全同源

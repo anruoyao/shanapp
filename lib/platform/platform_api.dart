@@ -22,6 +22,7 @@ class PlatformApiException implements Exception {
 
 const _paragraphCommentsRoute = 'chapter/paragraph-comments';
 const _shelfSyncRoute = 'shelf/sync';
+const _readingProgressRoute = 'reading-progress';
 
 /// 小说平台 App API 客户端。
 ///
@@ -179,6 +180,62 @@ class PlatformApi {
       }),
     ),
   );
+
+  Future<PlatformReadingProgressResult> readingProgress(
+    int bookId, {
+    PlatformAccount? account,
+  }) async => _readingProgressResult(
+    await _send(
+      _readingProgressRoute,
+      query: {'book_id': bookId, if (account != null) 'owner': account.id},
+      authToken: account?.token ?? '',
+    ),
+    bookId,
+  );
+
+  Future<PlatformReadingProgressResult> saveReadingProgress(
+    PlatformReadingProgress progress, {
+    PlatformAccount? account,
+  }) async {
+    final result = _readingProgressResult(
+      await _send(
+        _readingProgressRoute,
+        post: true,
+        authToken: account?.token ?? '',
+        body: {...progress.toJson(), if (account != null) 'owner': account.id},
+      ),
+      progress.bookId,
+    );
+    if ((result.progress?.updatedAt ?? -1) < progress.updatedAt &&
+        (result.deletedAt ?? -1) < progress.updatedAt) {
+      throw PlatformApiException(-1, '服务器未确认阅读进度');
+    }
+    return result;
+  }
+
+  PlatformReadingProgressResult _readingProgressResult(
+    Object? data,
+    int bookId,
+  ) {
+    if (data is! Map || !data.containsKey('progress')) {
+      throw PlatformApiException(-1, '阅读进度返回格式异常');
+    }
+    final raw = data['progress'];
+    final progress = raw == null
+        ? null
+        : PlatformReadingProgress.tryParse(raw, bookId);
+    if (raw != null && progress == null) {
+      throw PlatformApiException(-1, '阅读进度返回格式异常');
+    }
+    final deletedAt = data['deleted_at'];
+    if (deletedAt != null && (deletedAt is! int || deletedAt < 0)) {
+      throw PlatformApiException(-1, '阅读进度删除标记格式异常');
+    }
+    return PlatformReadingProgressResult(
+      progress: progress,
+      deletedAt: deletedAt as int?,
+    );
+  }
 
   Future<void> deleteParagraphComment(
     int chapterId,

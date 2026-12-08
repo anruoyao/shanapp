@@ -12,7 +12,7 @@ class ReaderDatabase {
   ReaderDatabase._();
   static final ReaderDatabase instance = ReaderDatabase._();
 
-  static const int version = 3;
+  static const int version = 4;
   static const String fileName = 'reader.db';
 
   Future<Database>? _opening;
@@ -71,6 +71,11 @@ FROM books
         ],
       );
     }
+    if (oldVersion < 4) {
+      await db.execute(
+        "ALTER TABLE books ADD COLUMN status TEXT NOT NULL DEFAULT ''",
+      );
+    }
   }
 
   static Future<void> _createShelf(Database db) async {
@@ -95,6 +100,7 @@ CREATE TABLE books (
   author TEXT NOT NULL DEFAULT '',
   cover_url TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   source_url TEXT NOT NULL DEFAULT '',
   book_url TEXT NOT NULL DEFAULT '',

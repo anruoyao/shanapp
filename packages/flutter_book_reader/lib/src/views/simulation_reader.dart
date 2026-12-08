@@ -77,9 +77,10 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
 
   bool get _canForward =>
       controller.onTitlePage ||
-      (!controller.currentChapterLocked &&
-          controller.pageIndex < controller.pages.length - 1) ||
-      controller.hasNext;
+      (controller.pages.isNotEmpty &&
+          ((!controller.currentChapterLocked &&
+                  controller.pageIndex < controller.pages.length - 1) ||
+              controller.hasNext));
   bool get _canBackward =>
       !controller.onTitlePage &&
       (controller.pageIndex > 0 ||
@@ -167,14 +168,7 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
 
   @override
   Widget build(BuildContext context) {
-    if (controller.pages.isEmpty) {
-      final int idx = controller.chapterIndex;
-      return ReaderStatusPage(
-        theme: theme,
-        error: controller.hasError(idx),
-        onRetry: () => controller.retry(idx),
-      );
-    }
+    if (controller.pages.isEmpty && !_hasTitle) return _chapterStatus();
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         _size = constraints.biggest;
@@ -191,11 +185,7 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
   Widget _buildContent() {
     // 平放：正常显示当前页
     if (!_folding) {
-      return _pageWidget(
-        controller.chapterIndex,
-        controller.pages,
-        controller.pageIndex,
-      );
+      return _currentWidget();
     }
     // 折页：底层露出的相邻页 + 上层被裁剪的翻动页 + 折角纸背与阴影
     final Widget front = _forward ? _currentWidget() : _backwardWidget();
@@ -228,6 +218,7 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
 
   Widget _currentWidget() {
     if (controller.onTitlePage) return _titleWidget();
+    if (controller.pages.isEmpty) return _chapterStatus();
     return _pageWidget(
       controller.chapterIndex,
       controller.pages,
@@ -238,7 +229,9 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
   Widget _forwardWidget() {
     if (controller.onTitlePage) {
       // 扉页的下一页 = 正文第一页。
-      return _pageWidget(controller.chapterIndex, controller.pages, 0);
+      return controller.pages.isEmpty
+          ? _chapterStatus()
+          : _pageWidget(controller.chapterIndex, controller.pages, 0);
     }
     // 未解锁付费章只有首页，前翻的下一页 = 下一章首页。
     if (!controller.currentChapterLocked &&
@@ -263,6 +256,18 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
     // 第一章第一页的上一页 = 扉页。
     if (_hasTitle) return _titleWidget();
     return _adjacentChapterWidget(controller.chapterIndex - 1, atEnd: true);
+  }
+
+  Widget _chapterStatus() {
+    final int idx = controller.chapterIndex;
+    return ColoredBox(
+      color: theme.paperColor,
+      child: ReaderStatusPage(
+        theme: theme,
+        error: controller.hasError(idx),
+        onRetry: () => controller.retry(idx),
+      ),
+    );
   }
 
   Widget _adjacentChapterWidget(int chapterIdx, {required bool atEnd}) {
