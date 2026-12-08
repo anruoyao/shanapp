@@ -388,22 +388,18 @@ class _BookDetailSkeleton extends StatelessWidget {
           // 操作栏
           Container(
             color: p.sheet,
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: Container(
-              height: 58,
-              decoration: BoxDecoration(
-                border: Border.all(color: p.hairline),
-                borderRadius: BorderRadius.circular(4),
-              ),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: SizedBox(
+              height: 44,
               child: Row(
                 children: [
                   for (var i = 0; i < 4; i++)
                     const Expanded(
-                      child: Column(
+                      child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 4,
                         children: [
-                          SkeletonBox(width: 20, height: 20, radius: 10),
-                          SizedBox(height: 5),
+                          SkeletonBox(width: 16, height: 16, radius: 4),
                           SkeletonBox(width: 24, height: 10),
                         ],
                       ),
@@ -898,103 +894,95 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
+    final selectedColor =
+        Theme.of(context).bottomNavigationBarTheme.selectedItemColor ?? p.ink;
     final items = [
-      _ActionItem(
+      _ActionCell(
         icon: inShelf ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
         label: inShelf ? '已收藏' : '收藏',
-        tint: inShelf ? p.accent : p.ink,
+        tint: inShelf ? selectedColor : p.ink,
         onTap: onShelf,
       ),
-      _ActionItem(
+      _ActionCell(
         icon: RemixIcons.bookmark_2_line,
         label: '订阅',
         tint: p.ink,
         onTap: onSubscribe,
       ),
-      _ActionItem(
+      _ActionCell(
         icon: RemixIcons.list_unordered,
         label: '目录',
         tint: p.ink,
         onTap: onCatalog,
       ),
       if (signed)
-        _ActionItem(
-          icon: RemixIcons.file_list_3_fill,
+        _ActionCell(
+          icon: RemixIcons.file_list_3_line,
           label: '签约作品',
-          tint: p.ink,
-          onTap: null,
+          tint: p.inkSecondary,
         ),
     ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: p.sheet.withValues(alpha: 0.7),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Material(
+        color: p.sheet.withValues(alpha: 0.7),
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: p.cardBorder),
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(
-            children: [
-              for (final item in items)
-                Expanded(child: _ActionCell(item: item)),
-            ],
-          ),
-        ),
+        child: Row(children: [for (final item in items) Expanded(child: item)]),
       ),
     );
   }
 }
 
-class _ActionItem {
-  const _ActionItem({
+class _ActionCell extends StatelessWidget {
+  const _ActionCell({
     required this.icon,
     required this.label,
     required this.tint,
-    required this.onTap,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
   final Color tint;
   final VoidCallback? onTap;
-}
-
-class _ActionCell extends StatelessWidget {
-  const _ActionCell({required this.item});
-
-  final _ActionItem item;
 
   @override
   Widget build(BuildContext context) {
     final content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 74),
+      constraints: const BoxConstraints(minHeight: 44),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Column(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
+        child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
           children: [
-            Icon(item.icon, size: 30, color: item.tint),
-            const SizedBox(height: 3),
-            Text(
-              item.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                height: 1.5,
-                color: item.tint,
+            Icon(icon, size: 16, color: tint),
+            Flexible(
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: tint,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ),
       ),
     );
-    final onTap = item.onTap;
-    if (onTap == null) return content;
-    return Pressable(onTap: onTap, scale: 0.94, haptic: false, child: content);
+    final action = onTap;
+    if (action == null) return content;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: action,
+        borderRadius: BorderRadius.circular(8),
+        child: content,
+      ),
+    );
   }
 }
 

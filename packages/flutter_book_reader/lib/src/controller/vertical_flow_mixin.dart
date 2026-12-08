@@ -1,8 +1,21 @@
+import 'package:flutter/foundation.dart';
+
 import 'chapter_content_mixin.dart';
 import 'reader_controller_base.dart';
 
 /// 纵向连续滚动的章节流能力（上下滚动模式使用）。
 mixin VerticalFlowMixin on ReaderControllerBase, ChapterContentMixin {
+  final ChangeNotifier _verticalPositionChanges = ChangeNotifier();
+
+  /// 章内滚动只更新保存用的锚点，无需重建正文。
+  Listenable get verticalPositionChanges => _verticalPositionChanges;
+
+  @override
+  void dispose() {
+    _verticalPositionChanges.dispose();
+    super.dispose();
+  }
+
   /// 临近底部时接上下一章，返回是否发生追加。
   bool appendNextFlowChapter() {
     final int last = flowChapters.last;
@@ -38,6 +51,7 @@ mixin VerticalFlowMixin on ReaderControllerBase, ChapterContentMixin {
       return;
     }
     final bool changedChapter = index != chapterIndex;
+    final bool changedSection = changedChapter || atTitle != onTitlePage;
     onTitlePage = atTitle;
     chapterIndex = index;
     final int anchor = bodyOffset ?? 0;
@@ -47,6 +61,10 @@ mixin VerticalFlowMixin on ReaderControllerBase, ChapterContentMixin {
     if (changedChapter) {
       prefetchAround(index);
     }
-    notifyListeners();
+    if (changedSection) {
+      notifyListeners();
+    } else {
+      _verticalPositionChanges.notifyListeners();
+    }
   }
 }

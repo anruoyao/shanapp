@@ -5,20 +5,23 @@ import 'package:book/common/app_colors.dart';
 import 'package:book/common/common.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/model/shelf_model.dart';
+import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/person/login_page.dart';
 import 'package:book/widgets/books_widget.dart';
+import 'package:book/widgets/daily_reading_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 书架（微信读书风格）
 class BookShelf extends ConsumerStatefulWidget {
-  const BookShelf({super.key, this.active = true});
+  const BookShelf({super.key, this.active = true, this.api});
 
   final bool active;
+  final PlatformApi? api;
 
   @override
   ConsumerState<BookShelf> createState() => _BookShelfState();
@@ -87,15 +90,20 @@ class _BookShelfState extends ConsumerState<BookShelf>
                 count: count,
                 coverMode: shelfModel.cover,
                 palette: p,
-                onSearch: () {
+                onToggleMode: shelfModel.toggleModel,
+                onManage: () => Routes.navigateTo(context, Routes.sortShelf),
+              ),
+              if (shelfModel.shelfLoaded)
+                DailyReadingStrip(shelf: shelfModel.shelf, api: widget.api),
+              _ShelfSearchBar(
+                palette: p,
+                onTap: () {
                   Routes.navigateTo(
                     context,
                     Routes.search,
                     params: {'type': 'book', 'name': ''},
                   );
                 },
-                onToggleMode: shelfModel.toggleModel,
-                onManage: () => Routes.navigateTo(context, Routes.sortShelf),
               ),
               _ShelfSyncStatus(
                 model: shelfModel,
@@ -172,12 +180,11 @@ class _ShelfSyncStatus extends StatelessWidget {
   }
 }
 
-/// 顶栏：标题 + 数量 + 视图 / 整理 + 搜索条。
+/// 顶栏：标题、数量和书架管理。
 class _ShelfHeader extends StatelessWidget {
   final int count;
   final bool coverMode;
   final AppPalette palette;
-  final VoidCallback onSearch;
   final VoidCallback onToggleMode;
   final VoidCallback onManage;
 
@@ -185,7 +192,6 @@ class _ShelfHeader extends StatelessWidget {
     required this.count,
     required this.coverMode,
     required this.palette,
-    required this.onSearch,
     required this.onToggleMode,
     required this.onManage,
   });
@@ -195,70 +201,77 @@ class _ShelfHeader extends StatelessWidget {
     final p = palette;
     return Container(
       color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 6, 4, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 0),
+      child: Row(
         children: [
-          Row(
-            children: [
-              Text(
-                '书架',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: p.ink,
-                  height: 1.2,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                count == 0 ? '暂无藏书' : '共 $count 本',
-                style: TextStyle(fontSize: 11.5, color: p.inkTertiary),
-              ),
-              const Spacer(),
-              _HeaderIcon(
-                icon: coverMode
-                    ? Icons.view_list_outlined
-                    : Icons.grid_view_outlined,
-                tooltip: coverMode ? '列表模式' : '封面模式',
-                color: p.inkSecondary,
-                onTap: onToggleMode,
-              ),
-              _HeaderIcon(
-                icon: Icons.checklist_rtl,
-                tooltip: '书架整理',
-                color: p.inkSecondary,
-                onTap: onManage,
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Material(
-              color: p.fill,
-              borderRadius: BorderRadius.circular(17),
-              child: InkWell(
-                onTap: onSearch,
-                borderRadius: BorderRadius.circular(17),
-                child: SizedBox(
-                  height: 34,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 12),
-                      Icon(Icons.search, size: 17, color: p.inkTertiary),
-                      const SizedBox(width: 6),
-                      Text(
-                        '搜索书架或全网书籍',
-                        style: TextStyle(fontSize: 13, color: p.inkTertiary),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+          Text(
+            '书架',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: p.ink,
+              height: 1.2,
             ),
           ),
+          const SizedBox(width: 8),
+          Text(
+            count == 0 ? '暂无藏书' : '共 $count 本',
+            style: TextStyle(fontSize: 11.5, color: p.inkTertiary),
+          ),
+          const Spacer(),
+          _HeaderIcon(
+            icon: coverMode
+                ? Icons.view_list_outlined
+                : Icons.grid_view_outlined,
+            tooltip: coverMode ? '列表模式' : '封面模式',
+            color: p.inkSecondary,
+            onTap: onToggleMode,
+          ),
+          _HeaderIcon(
+            icon: Icons.checklist_rtl,
+            tooltip: '书架整理',
+            color: p.inkSecondary,
+            onTap: onManage,
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _ShelfSearchBar extends StatelessWidget {
+  const _ShelfSearchBar({required this.palette, required this.onTap});
+
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      color: p.sheet,
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      child: Material(
+        color: p.fill,
+        borderRadius: BorderRadius.circular(17),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(17),
+          child: SizedBox(
+            height: 34,
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                Icon(Icons.search, size: 17, color: p.inkTertiary),
+                const SizedBox(width: 6),
+                Text(
+                  '搜索书架或全网书籍',
+                  style: TextStyle(fontSize: 13, color: p.inkTertiary),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

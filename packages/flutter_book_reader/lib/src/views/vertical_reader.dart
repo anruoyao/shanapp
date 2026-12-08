@@ -35,13 +35,20 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   final GlobalKey _listKey = GlobalKey();
   final GlobalKey _titleKey = GlobalKey();
   final Key _centerKey = UniqueKey();
-  late final int _origin = controller.flowChapters.first;
+  late final List<int> _flow = controller.flowChapters;
+  late final int _origin = _flow.first;
   final Map<int, GlobalKey> _sectionKeys = <int, GlobalKey>{};
   final Map<int, GlobalKey<ReaderProseState>> _proseKeys = {};
   Object? _layout;
   bool _restoreAfterLoad = false;
   bool _restoring = true;
   bool _captureScheduled = false;
+  bool _flowUpdateScheduled = false;
+  bool _lookingForPrevious = false;
+
+  // 在到达接缝前接入正文，并让视口提前布局临近的章节。
+  static const double _chapterLeadViewports = 2;
+  static const double _chapterLayoutCache = 600;
 
   /// 自动阅读：按速度平滑向下滚（约「一屏 / autoTurnInterval」）。
   late final Ticker _autoTicker = createTicker(_onAutoTick);
@@ -105,23 +112,59 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     if (n.depth != 0) return false;
     if (_restoring) return false;
     final ScrollMetrics m = n.metrics;
-    if (m.pixels >= m.maxScrollExtent - 800) {
-      controller.appendNextFlowChapter();
-    }
-    final bool towardStart = switch (n) {
-      ScrollUpdateNotification(:final scrollDelta) => (scrollDelta ?? 0) < 0,
-      OverscrollNotification(:final overscroll) => overscroll < 0,
-      _ => false,
+    final double delta = switch (n) {
+      ScrollUpdateNotification(:final scrollDelta) => scrollDelta ?? 0,
+      OverscrollNotification(:final overscroll) => overscroll,
+      _ => 0,
     };
-    if (towardStart && m.pixels <= m.minScrollExtent + 400) {
-      controller.prependPrevFlowChapter();
-    }
+    if (delta != 0) _lookingForPrevious = delta < 0;
+    _scheduleFlowUpdate();
     if (n is ScrollEndNotification ||
         _titleAtViewportTop != controller.onTitlePage ||
         (m.pixels - _lastChapterCheckPx).abs() >= _chapterCheckStride) {
       _scheduleCapture();
     }
     return false;
+  }
+
+  void _scheduleFlowUpdate() {
+    if (_flowUpdateScheduled) return;
+    _flowUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _flowUpdateScheduled = false;
+      if (!mounted || !identical(_flow, controller.flowChapters)) return;
+      final ScrollController? scroll = _scroll;
+      if (_restoring || scroll == null || !scroll.hasClients) return;
+      final ScrollPosition position = scroll.position;
+      final double lead = position.viewportDimension * _chapterLeadViewports;
+      if (position.extentAfter <= lead) _prepareNextChapter();
+      final int previous = _flow.first - 1;
+      if (_lookingForPrevious && position.extentBefore <= lead) {
+        if (controller.isLoaded(previous) || controller.hasError(previous)) {
+          controller.prependPrevFlowChapter();
+        } else {
+          controller.ensureLoaded(previous);
+        }
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  // 返回 true 表示右侧仍可延伸，恢复位置时应等接章完成再裁剪偏移。
+  bool _prepareNextChapter() {
+    final int last = _flow.last;
+    final int next = last + 1;
+    if (next >= controller.chapterCount ||
+        !controller.isLoaded(last) ||
+        controller.chapterLocked(last)) {
+      return false;
+    }
+    if (controller.isLoaded(next) || controller.hasError(next)) {
+      controller.appendNextFlowChapter();
+    } else {
+      controller.ensureLoaded(next);
+    }
+    return true;
   }
 
   bool get _titleAtViewportTop {
@@ -155,12 +198,17 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
       _captureScheduled = false;
       if (mounted) _capturePosition();
     });
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   void _capturePosition() {
     final ScrollController? scroll = _scroll;
     final double? top = _viewportTop;
-    if (_restoring || scroll == null || !scroll.hasClients || top == null) {
+    if (_restoring ||
+        !identical(_flow, controller.flowChapters) ||
+        scroll == null ||
+        !scroll.hasClients ||
+        top == null) {
       return;
     }
     final double pixels = scroll.position.pixels;
@@ -228,8 +276,7 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     }
     final ScrollPosition metrics = scroll.position;
     final double targetPixels = metrics.pixels + delta;
-    if (targetPixels > metrics.maxScrollExtent &&
-        controller.appendNextFlowChapter()) {
+    if (targetPixels > metrics.maxScrollExtent && _prepareNextChapter()) {
       return;
     }
     final double destination = targetPixels.clamp(
@@ -294,6 +341,8 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
                   WidgetsBinding.instance
                       .addPostFrameCallback((_) => _restorePosition());
                 }
+                // 正文加载完成或视口变化，即使手指已经停下也重新检查接缝。
+                _scheduleFlowUpdate();
                 final ScrollController scroll = _scroll ??= ScrollController(
                   initialScrollOffset:
                       controller.onTitlePage ? -_titleExtent : 0,
@@ -310,6 +359,9 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
                     center: _centerKey,
                     controller: scroll,
                     physics: const AlwaysScrollableScrollPhysics(),
+                    // 兼容阅读器包支持的旧版 Flutter。
+                    // ignore: deprecated_member_use
+                    cacheExtent: _chapterLayoutCache,
                     slivers: <Widget>[
                       SliverPadding(
                         padding: padding,
@@ -332,12 +384,14 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
                         key: _centerKey,
                         padding: padding,
                         sliver: SliverList.builder(
-                          itemCount: afterOrigin + 1,
+                          itemCount: afterOrigin,
                           itemBuilder: (BuildContext context, int i) =>
-                              i < afterOrigin
-                                  ? _section(context, _origin + i, labels)
-                                  : _footer(labels),
+                              _section(context, _origin + i, labels),
                         ),
+                      ),
+                      SliverPadding(
+                        padding: padding,
+                        sliver: SliverToBoxAdapter(child: _footer(labels)),
                       ),
                     ],
                   ),

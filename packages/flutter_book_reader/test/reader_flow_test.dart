@@ -88,6 +88,41 @@ void main() {
     expect(appended, isTrue, reason: '向下滚动应自动接入下一章，无需点按钮');
   });
 
+  testWidgets('上下滚动：提前请求下一章，正文就绪后接入且保持位置', (tester) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final _DelayedNextChapterSource source = _DelayedNextChapterSource();
+    addTearDown(config.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(source: source, config: config),
+    ));
+    await tester.pumpAndSettle();
+
+    final ScrollPosition position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    expect(source.bodyLoadCountByChapter[1], 1);
+    expect(find.text('第 2 章'), findsNothing);
+    final double firstChapterExtent = position.maxScrollExtent;
+    position.jumpTo(firstChapterExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('第 2 章'), findsNothing);
+    expect(position.maxScrollExtent, firstChapterExtent);
+
+    source.ready.complete();
+    await tester.pumpAndSettle();
+    expect(source.bodyLoadCountByChapter[1], 1);
+    expect(find.text('第 2 章'), findsWidgets);
+    expect(position.maxScrollExtent, greaterThan(firstChapterExtent));
+    expect(position.pixels, closeTo(firstChapterExtent, 0.01));
+  });
+
   testWidgets('raw body progress survives scroll, reopen and pagination', (
     WidgetTester tester,
   ) async {
@@ -793,11 +828,12 @@ void main() {
 
     await tester.drag(viewport, const Offset(0, 30));
     await tester.pump();
-    expect(scroll.position.minScrollExtent, lessThan(0));
+    expect(scroll.position.minScrollExtent, 0);
     expect(source.predecessorRequested, isTrue);
     final double beforeLoad = tester.getTopLeft(heading).dy;
     source.completePredecessor();
     await tester.pumpAndSettle();
+    expect(scroll.position.minScrollExtent, lessThan(0));
     expect(tester.getTopLeft(heading).dy, closeTo(beforeLoad, 1));
     expect(controller.position?.chapterIndex, 7);
     expect(changes, isEmpty);
@@ -1026,6 +1062,19 @@ void main() {
     expect(find.byKey(const ValueKey<String>('lock')), findsOneWidget,
         reason: '翻回的上一章仍锁定，应显示其锁定首页');
   });
+}
+
+class _DelayedNextChapterSource extends FakeBookSource {
+  _DelayedNextChapterSource() : super(chapters: 2);
+
+  final Completer<void> ready = Completer<void>();
+
+  @override
+  Future<String> loadChapterBody(int index) async {
+    final String body = await super.loadChapterBody(index);
+    if (index == 1) await ready.future;
+    return body;
+  }
 }
 
 class _DelayedTallPredecessorSource extends FakeBookSource {

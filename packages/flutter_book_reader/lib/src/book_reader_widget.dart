@@ -395,6 +395,7 @@ class _BookReaderState extends State<BookReader>
           (saved?.isTitlePage ?? true);
       _lastChapter = controller.chapterIndex;
       controller.addListener(_onControllerChanged);
+      controller.verticalPositionChanges.addListener(_onControllerChanged);
       widget.controller?.attach(controller);
       widget.controller?.bindMenuHider(() => _menuVisible.value = false);
       widget.controller?.bindCatalogOpener(_openCatalog);
@@ -461,6 +462,7 @@ class _BookReaderState extends State<BookReader>
     _restoreSystemUiOnExit();
     _autoTurnCtrl.dispose();
     _controller?.removeListener(_onControllerChanged);
+    _controller?.verticalPositionChanges.removeListener(_onControllerChanged);
     _controller?.dispose();
     _menuVisible.dispose();
     super.dispose();

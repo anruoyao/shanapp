@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:book/common/app_colors.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
@@ -32,12 +33,13 @@ void main() {
     (tester) async {
       await _setPhoneSize(tester);
       final api = _CatalogApi();
+      final theme = buildWeReadTheme(dark: false);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             homeModelProvider.overrideWith((_) => HomeModel(api: api)),
           ],
-          child: const MaterialApp(home: HomePage()),
+          child: MaterialApp(theme: theme, home: const HomePage()),
         ),
       );
       await tester.pumpAndSettle();
@@ -63,8 +65,30 @@ void main() {
       expect(find.text('唯一热度书目'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('女频'));
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      final boys = find.widgetWithText(TextButton, '男频');
+      final girls = find.widgetWithText(TextButton, '女频');
+      ui.Tristate selection(Finder tab) => tester
+          .getSemantics(tab)
+          .getSemanticsData()
+          .flagsCollection
+          .isSelected;
+      expect(selection(boys), ui.Tristate.isTrue);
+      expect(selection(girls), ui.Tristate.isFalse);
+      for (final tab in [boys, girls]) {
+        expect(tester.getSize(tab).width, greaterThanOrEqualTo(44));
+        expect(tester.getSize(tab).height, greaterThanOrEqualTo(44));
+      }
+      expect(
+        tester.widget<TextButton>(boys).style!.foregroundColor!.resolve({}),
+        theme.bottomNavigationBarTheme.selectedItemColor,
+      );
+      await tester.tap(girls);
       await tester.pumpAndSettle();
+      expect(selection(boys), ui.Tristate.isFalse);
+      expect(selection(girls), ui.Tristate.isTrue);
+      semantics.dispose();
       expect(api.channels, ['boy', 'girl']);
       expect(find.text('女频畅销书'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-trend-carousel')), findsNothing);
@@ -112,7 +136,8 @@ void main() {
     expect(find.byType(ImageFiltered), findsOneWidget);
     expect(find.text('签约作品'), findsNothing);
 
-    final actionY = tester.getTopLeft(find.text('订阅')).dy.floor() - 32;
+    final subscribe = find.widgetWithText(InkWell, '订阅').first;
+    final actionY = tester.getTopLeft(subscribe).dy.floor() + 4;
     final introY = tester.getTopLeft(find.text('暂无作品简介。')).dy.floor();
     final render =
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -319,20 +344,25 @@ void main() {
 List<Finder> _expectUniformDetailActions(WidgetTester tester) {
   final row = find
       .ancestor(of: find.text('签约作品'), matching: find.byType(Row))
-      .first;
+      .at(1);
   final labels = [
     for (final label in ['收藏', '订阅', '目录', '签约作品'])
       find.descendant(of: row, matching: find.text(label)),
   ];
+  expect(tester.getSize(row).height, 44);
+  for (final label in labels.take(3)) {
+    final button = find
+        .ancestor(of: label, matching: find.byType(InkWell))
+        .first;
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+  }
   final top = tester.getTopLeft(labels.first).dy;
   for (final label in labels) {
-    final text = tester.widget<Text>(label);
-    final cell = find.ancestor(of: label, matching: find.byType(Column)).first;
+    final cell = find.ancestor(of: label, matching: find.byType(Row)).first;
     final icon = find.descendant(of: cell, matching: find.byType(Icon));
-    expect(tester.getSize(icon), const Size.square(30));
-    expect(text.style?.fontSize, 14);
-    expect(text.style?.fontWeight, FontWeight.bold);
+    expect(tester.getSize(icon), const Size.square(16));
     expect(tester.getTopLeft(label).dy, top);
+    expect(tester.getCenter(icon).dx, lessThan(tester.getCenter(label).dx));
   }
   return labels;
 }

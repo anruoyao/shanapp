@@ -186,56 +186,61 @@ class _HomeHeader extends StatelessWidget {
   }
 }
 
-/// WAP 首页的男频 / 女频胶囊。
-class _ChannelSwitch extends ConsumerWidget {
+class _ChannelSwitch extends StatelessWidget {
   const _ChannelSwitch({required this.model, required this.palette});
 
   final HomeModel model;
   final AppPalette palette;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = palette;
-    Widget item(String label, String value) {
-      final active = model.channel == value;
-      return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => ref.read(homeModelProvider).switchChannel(value),
-          child: Container(
-            height: 34,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: active ? p.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active
-                    ? Colors.white
-                    : (p.dark ? p.inkSecondary : const Color(0xFF244267)),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selectedColor =
+        theme.bottomNavigationBarTheme.selectedItemColor ?? palette.ink;
+    final labelStyle = theme.textTheme.titleSmall;
+
+    Widget tab(String label, String value) {
+      final selected = model.channel == value;
+      return MergeSemantics(
+        child: Semantics(
+          selected: selected,
+          inMutuallyExclusiveGroup: true,
+          child: TextButton(
+            onPressed: () => unawaited(model.switchChannel(value)),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              visualDensity: VisualDensity.standard,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: selected ? selectedColor : palette.inkSecondary,
+              overlayColor: selectedColor,
+              textStyle: labelStyle?.copyWith(
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: [
+                Text(label),
+                Container(
+                  width: 12,
+                  height: 2,
+                  decoration: BoxDecoration(
+                    color: selected ? selectedColor : Colors.transparent,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    return Container(
-      width: 96,
-      height: 34,
-      padding: const EdgeInsets.all(1),
-      decoration: BoxDecoration(
-        color: p.dark ? p.fill : const Color(0xFFEAF2FF),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: p.dark ? p.hairline : const Color(0xFFC8D8EE),
-        ),
-      ),
-      child: Row(children: [item('男频', 'boy'), item('女频', 'girl')]),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [tab('男频', 'boy'), tab('女频', 'girl')],
     );
   }
 }

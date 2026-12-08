@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:book/common/app_colors.dart';
 import 'package:book/common/app_log.dart';
+import 'package:book/common/pic_widget.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_config.dart';
@@ -167,20 +169,8 @@ class _ReadBookState extends ConsumerState<ReadBook> {
       if (!shelf.isOnShelf(widget.book.id)) {
         final add = await showDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('加入书架'),
-            content: const Text('将本书加入书架，下次可以继续阅读。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('暂不加入'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('加入书架'),
-              ),
-            ],
-          ),
+          builder: (context) =>
+              _AddToShelfDialog(book: _source.book, readerTheme: _config.theme),
         );
         if (add == null || !mounted) return;
         if (add) {
@@ -490,6 +480,101 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           onClose: () => unawaited(_close()),
         ),
       ),
+    );
+  }
+}
+
+class _AddToShelfDialog extends StatelessWidget {
+  const _AddToShelfDialog({required this.book, required this.readerTheme});
+
+  final Book book;
+  final reader.ReaderTheme readerTheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette(dark: readerTheme.isDark);
+    final text = Theme.of(context).textTheme;
+    final secondaryInk = Color.alphaBlend(
+      readerTheme.textColor.withValues(alpha: 0.82),
+      readerTheme.panelColor,
+    );
+    return AlertDialog(
+      backgroundColor: readerTheme.panelColor,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      constraints: const BoxConstraints(maxWidth: 360),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+      title: Text(
+        '收藏这本书？',
+        style: text.titleLarge?.copyWith(
+          color: readerTheme.textColor,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: readerTheme.segActiveColor,
+              border: Border.all(color: readerTheme.dividerColor),
+              borderRadius: BorderRadius.circular(AppDimens.cardRadius),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: PicWidget(
+                      book.coverUrl,
+                      width: 42,
+                      height: 56,
+                      radius: 4,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      book.name.trim().isEmpty ? '未知书名' : book.name,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleSmall?.copyWith(
+                        color: readerTheme.textColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '加入书架后，下次可以从这里继续读。',
+            style: text.bodyMedium?.copyWith(color: secondaryInk),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          style: TextButton.styleFrom(foregroundColor: secondaryInk),
+          child: const Text('暂不加入'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: FilledButton.styleFrom(
+            backgroundColor: palette.cta,
+            foregroundColor: palette.onCta,
+          ),
+          child: const Text('加入书架'),
+        ),
+      ],
     );
   }
 }

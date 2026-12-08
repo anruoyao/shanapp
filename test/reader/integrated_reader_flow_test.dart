@@ -148,6 +148,87 @@ void main() {
     },
   );
 
+  testWidgets('scrolls past the title and can exit with or without saving', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final config = reader.ReaderConfig()
+      ..setFlipType(reader.FlipType.scrollVertical)
+      ..setTheme(reader.ReaderTheme.night);
+    await ReaderPreferences.saveConfig(config);
+    config.dispose();
+    final book = SampleReaderContent.createBook();
+    final shelf = _TestShelf();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          shelfModelProvider.overrideWith((ref) => shelf),
+          readerBookRepositoryProvider.overrideWithValue(_Books(book)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(builder: (_) => ReadBook(book)),
+                ),
+                child: const Text('打开示例'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final open = find.text('打开示例');
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final controller = tester
+        .widget<reader.BookReader>(find.byType(reader.BookReader))
+        .controller!;
+    expect(controller.position!.isTitlePage, isTrue);
+    await tester.flingFrom(const Offset(180, 600), const Offset(0, -440), 1800);
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isFalse);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final dialog = find.widgetWithText(AlertDialog, '收藏这本书？');
+    expect(dialog, findsOneWidget);
+    expect(
+      tester.widget<AlertDialog>(dialog).backgroundColor,
+      reader.ReaderTheme.night.panelColor,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text(book.name)),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(find.byType(ReadBook), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('暂不加入'));
+    await tester.pumpAndSettle();
+    expect(open, findsOneWidget);
+    expect(shelf.shelf, isEmpty);
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入书架'));
+    await tester.pumpAndSettle();
+    expect(open, findsOneWidget);
+    expect(shelf.isOnShelf(book.id), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'opens an inline badge and removes it after deleting the last comment',
     (tester) async {
@@ -249,6 +330,13 @@ class _CommentChapter extends NovelContentRepository {
 
   @override
   Future<String> loadChapter(Book book, ChapterTocEntry chapter) async => body;
+}
+
+class _TestShelf extends ShelfModel {
+  @override
+  Future<void> addBook(Book book) async {
+    shelf = [...shelf, book];
+  }
 }
 
 class _Books extends BookRepository {
