@@ -49,6 +49,7 @@ class BookReader extends StatefulWidget {
     this.underlineStore = const NoopReaderUnderlineStore(),
     this.commentStore = const NoopReaderCommentStore(),
     this.labels = const ReaderLabels(),
+    this.flipMenuTypes = FlipType.values,
     this.startChapter,
     this.startCharOffset,
     this.onChapterChanged,
@@ -93,6 +94,9 @@ class BookReader extends StatefulWidget {
 
   /// 界面文案（支持本地化 / 白标）
   final ReaderLabels labels;
+
+  /// 翻页设置中可选的模式。默认提供组件支持的所有模式。
+  final List<FlipType> flipMenuTypes;
 
   /// 指定起始章；为空时优先使用 [progressStore] 中恢复的位置
   final int? startChapter;
@@ -775,6 +779,7 @@ class _BookReaderState extends State<BookReader>
       chapterCount: c.chapterCount,
       progress: c.globalProgress,
       config: _config,
+      flipMenuTypes: widget.flipMenuTypes,
       bookmarked: _isBookmarked,
       onToggleBookmark: _toggleBookmark,
       onBack: _close,

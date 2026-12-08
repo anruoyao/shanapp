@@ -27,6 +27,7 @@ class ReaderMenu extends StatefulWidget {
     required this.onNextChapter,
     required this.onSeekChapter,
     required this.onRequestClose,
+    this.flipMenuTypes = FlipType.values,
     this.onSettingsPanelChanged,
     this.onStartAutoTurn,
     this.onStopAutoTurn,
@@ -42,6 +43,7 @@ class ReaderMenu extends StatefulWidget {
   /// 全书阅读进度 0~1
   final double progress;
   final ReaderConfig config;
+  final List<FlipType> flipMenuTypes;
 
   /// 当前页是否已加书签（决定顶栏书签按钮的实心/空心）
   final bool bookmarked;
@@ -638,7 +640,7 @@ class _ReaderMenuState extends State<ReaderMenu> {
     final bool dark = _t.isDark;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: FlipType.values.map((FlipType f) {
+      children: widget.flipMenuTypes.map((FlipType f) {
         final bool active = c.flipType == f;
         final String label = _flipLabel(f);
         return Semantics(

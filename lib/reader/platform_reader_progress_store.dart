@@ -341,6 +341,18 @@ class PlatformReaderProgressStore extends ReaderProgressStore {
     final error = _saveError;
     if (error != null) throw StateError('阅读位置保存失败：$error');
   }
+
+  /// Give the latest position a chance to reach another device before closing.
+  /// The durable queue remains available when the network is slow or offline.
+  Future<void> syncBeforeClosing() async {
+    final cloud = _cloud;
+    if (cloud == null) return;
+    try {
+      await cloud._upload().timeout(const Duration(seconds: 1));
+    } on TimeoutException {
+      // An upload can continue after the reader closes.
+    }
+  }
 }
 
 Future<void> _checkWrite(Future<bool> write) async {

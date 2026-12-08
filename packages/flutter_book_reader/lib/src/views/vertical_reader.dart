@@ -10,7 +10,7 @@ import 'reader_mode_view.dart';
 
 /// 上下滚动模式：多章连续流式滚动。
 ///
-/// 临近底部自动接上下一章、临近顶部自动接上上一章（并补偿滚动位置），无需按钮；
+/// 临近底部自动接上下一章、向上滚动临近顶部时接上上一章，无需按钮；
 /// 顶部标题 / 进度依据视口所处章节实时更新。
 class VerticalReader extends ReaderModeView {
   const VerticalReader({
@@ -33,13 +33,15 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   bool get _hasTitle =>
       controller.hasTitlePage && controller.flowChapters.first == 0;
   final GlobalKey _listKey = GlobalKey();
+  final GlobalKey _titleKey = GlobalKey();
+  final Key _centerKey = UniqueKey();
+  late final int _origin = controller.flowChapters.first;
   final Map<int, GlobalKey> _sectionKeys = <int, GlobalKey>{};
   final Map<int, GlobalKey<ReaderProseState>> _proseKeys = {};
   Object? _layout;
   bool _restoreAfterLoad = false;
   bool _restoring = true;
   bool _captureScheduled = false;
-  bool _prependPending = false;
 
   /// 自动阅读：按速度平滑向下滚（约「一屏 / autoTurnInterval」）。
   late final Ticker _autoTicker = createTicker(_onAutoTick);
@@ -101,41 +103,36 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
 
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0) return false;
-    if (_restoring || _prependPending) return false;
+    if (_restoring) return false;
     final ScrollMetrics m = n.metrics;
     if (m.pixels >= m.maxScrollExtent - 800) {
       controller.appendNextFlowChapter();
     }
-    if (m.pixels <= 400) {
-      final int? inserted = controller.prependPrevFlowChapter();
-      if (inserted != null) {
-        _compensateForPrepend(inserted, m.pixels);
-        return false;
-      }
+    final bool towardStart = switch (n) {
+      ScrollUpdateNotification(:final scrollDelta) => (scrollDelta ?? 0) < 0,
+      OverscrollNotification(:final overscroll) => overscroll < 0,
+      _ => false,
+    };
+    if (towardStart && m.pixels <= m.minScrollExtent + 400) {
+      controller.prependPrevFlowChapter();
     }
-    final bool atTitle = _hasTitle && m.pixels < _titleExtent - 0.5;
     if (n is ScrollEndNotification ||
-        atTitle != controller.onTitlePage ||
+        _titleAtViewportTop != controller.onTitlePage ||
         (m.pixels - _lastChapterCheckPx).abs() >= _chapterCheckStride) {
       _scheduleCapture();
     }
     return false;
   }
 
-  /// 头部插入章节后，把滚动位置整体下移其高度，保持原本阅读处不动。
-  void _compensateForPrepend(int idx, double before) {
-    _prependPending = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final ScrollController? scroll = _scroll;
-      final RenderBox? box = _sectionBox(idx);
-      if (scroll != null && scroll.hasClients && box != null) {
-        final double title = idx == 0 && _hasTitle ? _titleExtent : 0;
-        scroll.jumpTo(before + box.size.height + title);
-      }
-      _prependPending = false;
-      _capturePosition();
-    });
+  bool get _titleAtViewportTop {
+    if (!_hasTitle) return false;
+    final double? top = _viewportTop;
+    final RenderObject? box = _titleKey.currentContext?.findRenderObject();
+    return top != null &&
+        box is RenderBox &&
+        box.hasSize &&
+        box.localToGlobal(Offset(0, box.size.height)).dy > top + 0.5 &&
+        box.localToGlobal(Offset.zero).dy <= top + 0.5;
   }
 
   RenderBox? _sectionBox(int index) {
@@ -163,16 +160,12 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   void _capturePosition() {
     final ScrollController? scroll = _scroll;
     final double? top = _viewportTop;
-    if (_restoring ||
-        _prependPending ||
-        scroll == null ||
-        !scroll.hasClients ||
-        top == null) {
+    if (_restoring || scroll == null || !scroll.hasClients || top == null) {
       return;
     }
     final double pixels = scroll.position.pixels;
     _lastChapterCheckPx = pixels;
-    if (_hasTitle && pixels < _titleExtent - 0.5) {
+    if (_titleAtViewportTop) {
       controller.setCurrentChapter(0, atTitle: true);
       return;
     }
@@ -181,9 +174,12 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     for (final int idx in controller.flowChapters) {
       final RenderBox? box = _sectionBox(idx);
       if (box == null) continue;
-      current ??= idx;
-      if (box.localToGlobal(Offset.zero).dy > top + 1) break;
-      current = idx;
+      final double sectionTop = box.localToGlobal(Offset.zero).dy;
+      if (sectionTop > top + 1) break;
+      if (sectionTop + box.size.height > top + 1) {
+        current = idx;
+        break;
+      }
     }
     if (current == null) return;
     final ReaderProseState? prose = _proseKeys[current]?.currentState;
@@ -209,7 +205,7 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     final int idx = position.chapterIndex;
     double delta;
     if (position.isTitlePage) {
-      delta = -scroll.position.pixels;
+      delta = -_titleExtent - scroll.position.pixels;
     } else {
       final RenderBox? section = _sectionBox(idx);
       if (section == null) return;
@@ -231,7 +227,12 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
       delta = target - top;
     }
     final ScrollPosition metrics = scroll.position;
-    final double destination = (metrics.pixels + delta).clamp(
+    final double targetPixels = metrics.pixels + delta;
+    if (targetPixels > metrics.maxScrollExtent &&
+        controller.appendNextFlowChapter()) {
+      return;
+    }
+    final double destination = targetPixels.clamp(
       metrics.minScrollExtent,
       metrics.maxScrollExtent,
     );
@@ -247,7 +248,8 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
     final ReaderLabels labels = ReaderLabels.of(context);
     final int count = controller.flowChapters.length;
     final bool showTitle = _hasTitle;
-    final int lead = showTitle ? 1 : 0;
+    final int beforeOrigin = _origin - controller.flowChapters.first;
+    final int afterOrigin = count - beforeOrigin;
     // 连续滚动模式：顶部当前章节信息、底部章节进度为固定信息栏（中间列表滚动）。
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -294,33 +296,50 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
                 }
                 final ScrollController scroll = _scroll ??= ScrollController(
                   initialScrollOffset:
-                      showTitle && !controller.onTitlePage ? _titleExtent : 0,
+                      controller.onTitlePage ? -_titleExtent : 0,
                   keepScrollOffset: false,
+                );
+                final EdgeInsets padding = EdgeInsets.only(
+                  left: pagePadding.left,
+                  right: pagePadding.right,
                 );
                 return NotificationListener<ScrollNotification>(
                   onNotification: _onScroll,
-                  child: ListView.builder(
+                  child: CustomScrollView(
                     key: _listKey,
+                    center: _centerKey,
                     controller: scroll,
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.only(
-                      left: pagePadding.left,
-                      right: pagePadding.right,
-                    ),
-                    itemCount: count + 1 + lead,
-                    itemBuilder: (BuildContext context, int i) {
-                      if (showTitle && i == 0) {
-                        return SizedBox(
-                          height: _titleExtent,
-                          child: controller.titlePageBuilder!(context, theme),
-                        );
-                      }
-                      final int j = i - lead;
-                      return j < count
-                          ? _section(
-                              context, controller.flowChapters[j], labels)
-                          : _footer(labels);
-                    },
+                    slivers: <Widget>[
+                      SliverPadding(
+                        padding: padding,
+                        sliver: SliverList.builder(
+                          itemCount: beforeOrigin + (showTitle ? 1 : 0),
+                          itemBuilder: (BuildContext context, int i) =>
+                              i < beforeOrigin
+                                  ? _section(context, _origin - i - 1, labels)
+                                  : SizedBox(
+                                      key: _titleKey,
+                                      height: _titleExtent,
+                                      child: controller.titlePageBuilder!(
+                                        context,
+                                        theme,
+                                      ),
+                                    ),
+                        ),
+                      ),
+                      SliverPadding(
+                        key: _centerKey,
+                        padding: padding,
+                        sliver: SliverList.builder(
+                          itemCount: afterOrigin + 1,
+                          itemBuilder: (BuildContext context, int i) =>
+                              i < afterOrigin
+                                  ? _section(context, _origin + i, labels)
+                                  : _footer(labels),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -347,12 +366,11 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
   }
 
   Widget _section(BuildContext context, int idx, ReaderLabels labels) {
-    final bool isFirst = idx == controller.flowChapters.first;
     final ReaderPage? body = controller.offsetsOf(idx)?.blocks;
     final Widget section = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        if (!isFirst) ...<Widget>[
+        if (idx != 0 && idx != _origin) ...<Widget>[
           const SizedBox(height: 8),
           Divider(color: theme.subTextColor.withValues(alpha: 0.3)),
           const SizedBox(height: 8),

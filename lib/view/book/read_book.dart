@@ -187,6 +187,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           await shelf.addBook(_source.book);
         }
       }
+      await _progress.syncBeforeClosing();
       if (!mounted) return;
       setState(() => _canPop = true);
       Navigator.of(context).pop();
@@ -465,6 +466,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           commentStore: _comments,
           commentsRefresh: _commentsRefresh,
           labels: reader.ReaderLabels.forLanguageCode('zh'),
+          flipMenuTypes: ReaderPreferences.flipTypes,
           startChapter: widget.chapterIndex,
           titlePageBuilder: _buildTitlePage,
           showSystemBarsWithMenu: false,

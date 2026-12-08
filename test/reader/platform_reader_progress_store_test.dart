@@ -507,6 +507,8 @@ void main() {
         );
         final original = await started.future;
         await store.flush().timeout(const Duration(seconds: 1));
+        await store.syncBeforeClosing().timeout(const Duration(seconds: 2));
+        expect(SpUtil.getObject(pendingKey), original);
         deletedAt = original['updated_at']! as int;
         final refresh = PlatformReaderProgressStore.refreshAccountProgress(
           bookId,
@@ -525,7 +527,9 @@ void main() {
         await store.flush().timeout(const Duration(seconds: 1));
         final newer = SpUtil.getObject(pendingKey)!;
         expect(newer['updated_at'], greaterThan(deletedAt));
+        final closing = store.syncBeforeClosing();
         first.complete({'progress': original});
+        await closing;
         await refresh;
         expect(SpUtil.getObject(accountKey), newer);
         expect(SpUtil.getString(titleKey), '第二章');

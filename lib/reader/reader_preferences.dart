@@ -16,6 +16,13 @@ class ReaderPreferences {
   static const String _underlinesPrefix = 'reader_v2:underlines:';
   static const String _commentsPrefix = 'reader_v2:comments:';
   static const String defaultFontFamily = 'HarmonyOSSansSC';
+  static const _defaultFlipType = FlipType.simulation;
+  static const flipTypes = [
+    FlipType.simulation,
+    FlipType.cover,
+    FlipType.slideHorizontal,
+    FlipType.scrollVertical,
+  ];
 
   /// Loads persisted settings, falling back to reader defaults for missing or
   /// malformed values. [SpUtil.getInstance] is intentionally not called here:
@@ -24,7 +31,7 @@ class ReaderPreferences {
   static ReaderConfig loadConfig() {
     final config = ReaderConfig();
     config.setFontFamily(defaultFontFamily);
-    config.setFlipType(FlipType.simulation);
+    config.setFlipType(_defaultFlipType);
 
     final values = _readMap(configKey);
     if (values == null) return config;
@@ -71,7 +78,11 @@ class ReaderPreferences {
       'paragraphSpacing': config.paragraphSpacing,
       'justify': config.justify,
       'theme': config.theme.alias,
-      'flipType': config.flipType.name,
+      'flipType':
+          (flipTypes.contains(config.flipType)
+                  ? config.flipType
+                  : _defaultFlipType)
+              .name,
       'dimLevel': config.dimLevel,
       'showSegmentComments': config.showSegmentComments,
     };
@@ -157,7 +168,7 @@ class ReaderPreferences {
 
   static FlipType? _flipTypeFrom(Object? value) {
     if (value is! String) return null;
-    for (final type in FlipType.values) {
+    for (final type in flipTypes) {
       if (type.name == value) return type;
     }
     return null;

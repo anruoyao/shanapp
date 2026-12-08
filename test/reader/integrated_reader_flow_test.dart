@@ -125,6 +125,18 @@ void main() {
       await tester.tapAt(const Offset(200, 380));
       await tester.pumpAndSettle();
       expect(widget.controller!.isMenuVisible, isTrue);
+      final labels = reader.ReaderLabels.forLanguageCode('zh');
+      await tester.tap(find.text(labels.settingsMenu));
+      await tester.pumpAndSettle();
+      for (final mode in [
+        labels.flipSimulation,
+        labels.flipCover,
+        labels.flipSlide,
+        labels.flipVertical,
+      ]) {
+        expect(find.text(mode), findsOneWidget);
+      }
+      expect(find.text(labels.flipNone), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(ReadBook), findsOneWidget);
