@@ -9,8 +9,9 @@ import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/route/routes.dart';
-import 'package:book/view/person/profile_page.dart';
 import 'package:book/store/providers.dart';
+import 'package:book/view/book/book_character_strip.dart';
+import 'package:book/view/person/profile_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:bot_toast/bot_toast.dart';
@@ -112,6 +113,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                 ),
               ),
               _IntroSection(info: info, palette: p),
+              BookCharacterStrip(characters: info.characters),
               const SizedBox(height: 8),
               _EngagementSection(
                 palette: p,
@@ -1074,39 +1076,6 @@ class _EngagementSection extends StatelessWidget {
                     Text(
                       '暂无荣誉',
                       style: TextStyle(fontSize: 11, color: p.inkTertiary),
-                    ),
-                  ],
-                ),
-              ),
-              Container(width: 1, height: 54, color: p.hairline),
-              const SizedBox(width: 10),
-              Icon(RemixIcons.user_3_fill, size: 30, color: p.inkTertiary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('角色卡', style: TextStyle(fontSize: 12, color: p.ink)),
-                    Text(
-                      '暂无角色资料',
-                      style: TextStyle(fontSize: 10, color: p.inkTertiary),
-                    ),
-                  ],
-                ),
-              ),
-              Pressable(
-                onTap: onNotice,
-                haptic: false,
-                child: Column(
-                  children: [
-                    Text(
-                      '更多角色',
-                      style: TextStyle(fontSize: 10, color: p.inkSecondary),
-                    ),
-                    Icon(
-                      CupertinoIcons.chevron_right,
-                      size: 12,
-                      color: p.inkTertiary,
                     ),
                   ],
                 ),

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +70,37 @@ void main() {
     expect(info.latestChapter, '第29章：蟜字');
     expect(info.ratingCount, 15);
     expect(info.originName, PlatformConfig.sourceName);
+  });
+
+  test('book characters keep their order through detail and route JSON', () {
+    final detail = PlatformBookDetail.fromJson(const {
+      'characters': [
+        {
+          'name': '林遥',
+          'avatar': 'https://shbook.top/uploads/characters/a.png',
+          'role': '主角',
+          'description': '云游剑客。\n师从青崖真人。',
+        },
+        {'name': '沈枝', 'role': '同门'},
+        null,
+        {'name': ' '},
+      ],
+    });
+
+    final json = jsonDecode(jsonEncode(detail.toBookInfo()));
+    final characters = BookInfo.fromJson(
+      json as Map<String, dynamic>,
+    ).characters;
+    expect(characters.map((item) => item.name), ['林遥', '沈枝']);
+    expect(characters.first.role, '主角');
+    expect(characters.first.description, '云游剑客。\n师从青崖真人。');
+    expect(
+      characters.first.avatar,
+      'https://shbook.top/uploads/characters/a.png',
+    );
+    expect(characters.last.avatar, isEmpty);
+    expect(BookInfo.fromJson(const {}).characters, isEmpty);
+    expect(PlatformBookDetail.fromJson(const {}).characters, isEmpty);
   });
 
   test('catalog and chapter payloads parse', () {

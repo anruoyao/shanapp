@@ -10,6 +10,7 @@ class PicWidget extends StatelessWidget {
   final bool roll;
   final double radius;
   final int? cacheWidth;
+  final Widget? placeholder;
 
   const PicWidget(
     this.url, {
@@ -20,14 +21,17 @@ class PicWidget extends StatelessWidget {
     this.roll = false,
     this.radius = 0,
     this.cacheWidth,
+    this.placeholder,
   });
 
-  Widget get _placeholder => Image.asset(
-    'images/nocover.jpg',
-    width: width,
-    height: height,
-    fit: BoxFit.cover,
-  );
+  Widget get _placeholder =>
+      placeholder ??
+      Image.asset(
+        'images/nocover.jpg',
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+      );
 
   /// Normalize cover URLs: trim, protocol-relative, common placeholders → empty.
   static String normalizeUrl(String raw) {

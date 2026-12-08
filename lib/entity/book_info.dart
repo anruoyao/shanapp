@@ -1,6 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 
 import 'book.dart';
+import 'book_character.dart';
 
 part 'book_info.g.dart';
 
@@ -27,6 +28,11 @@ class BookInfo {
   bool paidBook;
   bool signed;
   List<String> tags;
+  @JsonKey(
+    fromJson: BookCharacter.listFromJson,
+    toJson: BookCharacter.listToJson,
+  )
+  final List<BookCharacter> characters;
   String authorTitle;
   String authorBio;
   int authorBookCount;
@@ -68,6 +74,7 @@ class BookInfo {
     this.paidBook = false,
     this.signed = false,
     this.tags = const [],
+    this.characters = const [],
     this.authorTitle = '',
     this.authorBio = '',
     this.authorBookCount = 0,
@@ -97,6 +104,7 @@ class BookInfo {
       paidBook = false,
       signed = false,
       tags = const [],
+      characters = const [],
       authorTitle = '',
       authorBio = '',
       authorBookCount = 0,

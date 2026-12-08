@@ -1,4 +1,5 @@
 import 'package:book/entity/book.dart';
+import 'package:book/entity/book_character.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/entity/search_item.dart';
 import 'package:book/platform/platform_config.dart';
@@ -177,6 +178,7 @@ class PlatformBookDetail {
     this.readChapterId = 0,
     this.signed = false,
     this.tags = const [],
+    this.characters = const [],
     this.authorTitle = '',
     this.authorBio = '',
     this.authorBookCount = 0,
@@ -208,6 +210,7 @@ class PlatformBookDetail {
               in (json['tags'] is List ? json['tags'] as List : const []))
             platformStr(tag),
         ],
+        characters: BookCharacter.listFromJson(json['characters']),
         authorTitle: platformStr(json['author_title']),
         authorBio: platformStr(json['author_bio']),
         authorBookCount: platformInt(json['author_book_count']),
@@ -232,6 +235,7 @@ class PlatformBookDetail {
   final int readChapterId;
   final bool signed;
   final List<String> tags;
+  final List<BookCharacter> characters;
   final String authorTitle;
   final String authorBio;
   final int authorBookCount;
@@ -258,6 +262,7 @@ class PlatformBookDetail {
     paidBook: paidBook,
     signed: signed,
     tags: tags.isEmpty ? book.tags : tags,
+    characters: characters,
     authorTitle: authorTitle,
     authorBio: authorBio,
     authorBookCount: authorBookCount,
