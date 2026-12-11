@@ -22,5 +22,6 @@ class PrefsKeys {
   static const shimmerNums = 'shimmer_nums';
   static const platformToken = 'platform_token';
   static const platformUser = 'platform_user';
+  static const platformPendingExchange = 'platform_pending_exchange';
 }
 

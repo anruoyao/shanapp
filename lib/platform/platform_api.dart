@@ -3,6 +3,7 @@ import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
+import 'package:book/platform/platform_rewards.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:dio/dio.dart';
 
@@ -389,6 +390,35 @@ class PlatformApi {
       needVerify: platformBool(map['need_verify']),
     );
   }
+
+  Future<PlatformRewards> rewards(PlatformAccount account) async =>
+      _parseRewards(await _send('wallet', authToken: account.token));
+
+  Future<PlatformRewards> checkIn(PlatformAccount account) async =>
+      _parseRewards(
+        await _send(
+          'wallet/checkin',
+          post: true,
+          body: const {},
+          authToken: account.token,
+        ),
+      );
+
+  Future<PlatformRewards> exchangeTicket(
+    PlatformAccount account,
+    PlatformTicketExchange exchange,
+  ) async => _parseRewards(
+    await _send(
+      'wallet/exchange',
+      post: true,
+      body: exchange.toJson(),
+      authToken: account.token,
+    ),
+  );
+
+  PlatformRewards _parseRewards(Object? data) =>
+      PlatformRewards.tryParse(data) ??
+      (throw PlatformApiException(-1, '积分钱包返回格式异常，请稍后重试'));
 
   // ---- 请求核心 -------------------------------------------------------------
 

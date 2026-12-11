@@ -35,6 +35,19 @@ class PlatformSession {
     ]);
   }
 
+  static Future<void> updateWallet(
+    PlatformAccount owner, {
+    required int score,
+  }) async {
+    if (account != owner) return;
+    final profile = user;
+    if (profile == null) return;
+    await SpUtil.putObject(PrefsKeys.platformUser, {
+      ...profile.toJson(),
+      'score': score,
+    });
+  }
+
   static Future<void> clear() async {
     await SpUtil.remove(PrefsKeys.platformToken);
     await SpUtil.remove(PrefsKeys.platformUser);
