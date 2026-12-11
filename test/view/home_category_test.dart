@@ -7,6 +7,7 @@ import 'package:book/entity/book_info.dart';
 import 'package:book/model/home_model.dart';
 import 'package:book/model/shelf_model.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_book_support.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
@@ -178,6 +179,17 @@ void main() {
       ratingCount: 12000,
       collectionCount: 38,
       recommendationCount: 7,
+      support: PlatformBookSupport.tryParse({
+        'recommend': 12,
+        'urge': 2,
+        'monthly': 4,
+        'tips': {
+          'coins': 80,
+          'fans': [
+            {'nickname': '支持书友', 'coins': '80'},
+          ],
+        },
+      }),
       chapterCount: 26,
       paidBook: true,
       signed: true,
@@ -222,7 +234,7 @@ void main() {
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
     expect(find.text('已收藏'), findsOneWidget);
-    expect(find.text('书籍荣誉'), findsOneWidget);
+    expect(find.text('支持作品'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     final expandLink = find.textContaining('展开', findRichText: true).first;
@@ -275,6 +287,11 @@ void main() {
       collectionCount: 11,
       chapterCount: 12,
       recommendationCount: 3,
+      support: PlatformBookSupport.tryParse({
+        'recommend': 3,
+        'urge': 0,
+        'monthly': 0,
+      }),
       signed: true,
       tags: ['都市', '游戏'],
     );
@@ -283,7 +300,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('宽屏详情书'), findsOneWidget);
-    expect(find.text('书籍荣誉'), findsOneWidget);
+    expect(find.text('支持作品'), findsOneWidget);
     _expectUniformDetailActions(tester);
     expect(tester.takeException(), isNull);
   });

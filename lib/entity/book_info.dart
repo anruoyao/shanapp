@@ -1,3 +1,4 @@
+import 'package:book/platform/platform_book_support.dart';
 import 'package:json_annotation/json_annotation.dart';
 
 import 'book.dart';
@@ -33,6 +34,8 @@ class BookInfo {
     toJson: BookCharacter.listToJson,
   )
   final List<BookCharacter> characters;
+  @JsonKey(fromJson: PlatformBookSupport.tryParse)
+  final PlatformBookSupport? support;
   String authorTitle;
   String authorBio;
   int authorBookCount;
@@ -75,6 +78,7 @@ class BookInfo {
     this.signed = false,
     this.tags = const [],
     this.characters = const [],
+    this.support,
     this.authorTitle = '',
     this.authorBio = '',
     this.authorBookCount = 0,
@@ -105,6 +109,7 @@ class BookInfo {
       signed = false,
       tags = const [],
       characters = const [],
+      support = null,
       authorTitle = '',
       authorBio = '',
       authorBookCount = 0,

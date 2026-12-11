@@ -1,5 +1,6 @@
 import 'package:book/common/app_log.dart';
 import 'package:book/entity/book.dart';
+import 'package:book/platform/platform_book_support.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
@@ -389,6 +390,33 @@ class PlatformApi {
       token: platformStr(map['token']),
       needVerify: platformBool(map['need_verify']),
     );
+  }
+
+  Future<PlatformUser> accountProfile(PlatformAccount account) async {
+    final user = PlatformUser.fromJson(
+      platformMap(await _send('me', authToken: account.token)),
+    );
+    if (user.ucode != account.id) {
+      throw PlatformApiException(-1, '服务器返回的账户信息异常');
+    }
+    return user;
+  }
+
+  Future<PlatformSupportResult> supportBook(
+    PlatformAccount account,
+    PlatformSupportRequest request,
+  ) async {
+    final data = await _send(
+      request.ticket == null ? 'book/tip' : 'book/ticket-redeem',
+      post: true,
+      authToken: account.token,
+      body: request.toJson(),
+    );
+    final result = PlatformSupportResult.fromJson(data);
+    if (result.wallet == null || result.support == null) {
+      throw PlatformApiException(-1, '作品支持结果格式异常，请重试确认');
+    }
+    return result;
   }
 
   Future<PlatformRewards> rewards(PlatformAccount account) async =>

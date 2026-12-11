@@ -11,6 +11,7 @@ import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/category_page.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
+import 'package:book/view/book/platform_rank_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/cupertino.dart';
@@ -2090,18 +2091,12 @@ void openRankPage(
 }) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => PlatformBookListPage(
+      builder: (_) => PlatformRankPage(
         title: title,
-        showRank: true,
-        loadPage: (page) async {
-          final list = await PlatformApi.instance.rank(
-            type: type,
-            period: period,
-            channel: channel,
-            signedOnly: signedOnly,
-          );
-          return PlatformBookPage(list: list, page: 1, pages: 1);
-        },
+        initialType: type,
+        initialPeriod: period,
+        channel: channel,
+        signedOnly: signedOnly,
       ),
     ),
   );

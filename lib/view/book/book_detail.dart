@@ -6,11 +6,15 @@ import 'package:book/common/pic_widget.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_book_support.dart';
+import 'package:book/platform/platform_config.dart';
+import 'package:book/platform/platform_rewards.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/book_character_strip.dart';
+import 'package:book/view/book/book_support_page.dart';
 import 'package:book/view/person/profile_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
@@ -39,6 +43,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   late Future<bool> _readingProgress;
   PlatformAccount? _progressAccount;
   bool _openingReader = false;
+  PlatformBookSupport? _updatedSupport;
   final _commentController = TextEditingController();
 
   @override
@@ -61,6 +66,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
     super.didUpdateWidget(oldWidget);
     book = info.toBook();
     if (oldWidget._bookInfo.id != info.id || oldWidget.api != widget.api) {
+      _updatedSupport = null;
       _loadReadingProgress();
     }
   }
@@ -79,6 +85,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   @override
   Widget build(BuildContext context) {
     if (_progressAccount != PlatformSession.account) _loadReadingProgress();
+    final support = _updatedSupport ?? info.support;
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -114,16 +121,20 @@ class _BookDetailState extends ConsumerState<BookDetail> {
               ),
               _IntroSection(info: info, palette: p),
               BookCharacterStrip(characters: info.characters),
-              const SizedBox(height: 8),
-              _EngagementSection(
-                palette: p,
-                recommendationCount: info.recommendationCount,
-                onNotice: _comingSoon,
-              ),
+              if (support != null) ...[
+                const SizedBox(height: 8),
+                _EngagementSection(
+                  palette: p,
+                  support: support,
+                  onSupport: _openSupport,
+                ),
+              ],
               const SizedBox(height: 8),
               _AuthorSection(info: info, palette: p, onCatalog: _openChapters),
-              const SizedBox(height: 8),
-              _FansSection(palette: p),
+              if (support != null && support.tipCoins != null) ...[
+                const SizedBox(height: 8),
+                _FansSection(palette: p, support: support),
+              ],
               const SizedBox(height: 8),
               _RedPacketSection(palette: p, onTap: _comingSoon),
               const SizedBox(height: 8),
@@ -153,6 +164,27 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         ),
       ),
     );
+  }
+
+  Future<void> _openSupport(PlatformTicket? ticket) async {
+    final bookId = PlatformConfig.bookIdOf(info.id);
+    if (bookId == null || bookId <= 0) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => BookSupportPage(
+          api: widget.api ?? PlatformApi.instance,
+          bookId: bookId,
+          title: info.name,
+          ticket: ticket,
+          onUpdated: (updated) {
+            if (mounted && PlatformConfig.bookIdOf(info.id) == bookId) {
+              setState(() => _updatedSupport = updated);
+            }
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   void _toggleShelf() {
@@ -1042,80 +1074,64 @@ class _IntroSection extends StatelessWidget {
 class _EngagementSection extends StatelessWidget {
   const _EngagementSection({
     required this.palette,
-    required this.recommendationCount,
-    required this.onNotice,
+    required this.support,
+    required this.onSupport,
   });
 
   final AppPalette palette;
-  final int recommendationCount;
-  final VoidCallback onNotice;
+  final PlatformBookSupport support;
+  final ValueChanged<PlatformTicket?> onSupport;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final icons = [
-      (RemixIcons.ticket_2_line, '—', '月票'),
-      (RemixIcons.vip_crown_line, '—', '打赏'),
-      (RemixIcons.medal_line, '$recommendationCount', '推荐'),
-      (RemixIcons.timer_line, '—', '催更'),
-    ];
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Icon(RemixIcons.award_fill, size: 36, color: p.gold),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('书籍荣誉', style: TextStyle(fontSize: 14, color: p.ink)),
-                    Text(
-                      '暂无荣誉',
-                      style: TextStyle(fontSize: 11, color: p.inkTertiary),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+    final actions = [
+      for (final ticket in PlatformTicket.values)
+        if (support.tickets[ticket] case final count?)
+          (
+            ticket,
+            '投${ticket.label}',
+            '${ticket == PlatformTicket.monthly ? '本月' : '累计'} $count 张',
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              for (final (icon, count, label) in icons)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: Pressable(
-                      onTap: onNotice,
-                      haptic: false,
-                      child: Container(
-                        height: 74,
-                        decoration: BoxDecoration(
-                          color: p.fill,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(icon, size: 19, color: p.inkSecondary),
-                            const SizedBox(height: 6),
-                            Text(
-                              '$count $label',
-                              style: TextStyle(fontSize: 12, color: p.ink),
+      if (support.tipCoins case final coins?) (null, '打赏', '累计 $coins 金币'),
+    ];
+    return ColoredBox(
+      color: p.sheet,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('支持作品', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (ticket, label, total) in actions)
+                  OutlinedButton(
+                    onPressed: () => onSupport(ticket),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(label),
+                          Text(
+                            total,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.inkSecondary,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1288,76 +1304,33 @@ class _PersonLabel extends StatelessWidget {
 }
 
 class _FansSection extends StatelessWidget {
-  const _FansSection({required this.palette});
+  const _FansSection({required this.palette, required this.support});
 
   final AppPalette palette;
+  final PlatformBookSupport support;
 
   @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 13, 12, 16),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Text('粉丝贡献榜', style: TextStyle(fontSize: 14, color: p.ink)),
-              const Spacer(),
-              Text(
-                '暂无贡献记录',
-                style: TextStyle(fontSize: 10, color: p.inkTertiary),
-              ),
-            ],
+  Widget build(BuildContext context) => Material(
+    color: palette.sheet,
+    child: ExpansionTile(
+      title: const Text('粉丝贡献榜'),
+      subtitle: support.fans.isEmpty ? const Text('暂无打赏记录') : null,
+      initiallyExpanded: true,
+      children: [
+        for (final (index, fan) in support.fans.indexed)
+          ListTile(
+            dense: true,
+            leading: Text('${index + 1}'),
+            title: Text(
+              fan.nickname,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Text('${fan.coins} 金币'),
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              for (var i = 0; i < 3; i++)
-                Expanded(
-                  child: Column(
-                    children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Icon(
-                            RemixIcons.user_3_fill,
-                            size: 42,
-                            color: p.inkTertiary,
-                          ),
-                          Positioned(
-                            top: -5,
-                            left: -4,
-                            child: Icon(
-                              RemixIcons.vip_crown_fill,
-                              size: 18,
-                              color: [
-                                const Color(0xFFBACEDA),
-                                const Color(0xFFF5CE56),
-                                const Color(0xFFCFA675),
-                              ][i],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '虚位以待',
-                        style: TextStyle(fontSize: 11, color: p.inkSecondary),
-                      ),
-                      Text(
-                        '暂无贡献',
-                        style: TextStyle(fontSize: 10, color: p.inkTertiary),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+      ],
+    ),
+  );
 }
 
 class _RedPacketSection extends StatelessWidget {

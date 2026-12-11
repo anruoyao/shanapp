@@ -2,6 +2,7 @@ import 'package:book/entity/book.dart';
 import 'package:book/entity/book_character.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/entity/search_item.dart';
+import 'package:book/platform/platform_book_support.dart';
 import 'package:book/platform/platform_config.dart';
 
 Map<String, dynamic> platformMap(Object? value) =>
@@ -92,6 +93,7 @@ class PlatformBook {
     this.subscribeCount = 0,
     this.collectionCount = 0,
     this.recommendationCount = 0,
+    this.rankValue = 0,
   });
 
   factory PlatformBook.fromJson(Map<String, dynamic> json) => PlatformBook(
@@ -114,6 +116,7 @@ class PlatformBook {
     subscribeCount: platformInt(json['subscribe_count']),
     collectionCount: platformInt(json['collection_count']),
     recommendationCount: platformInt(json['recommendation_count']),
+    rankValue: platformInt(json['rank_metric']),
   );
 
   final int id;
@@ -131,6 +134,7 @@ class PlatformBook {
   final int subscribeCount;
   final int collectionCount;
   final int recommendationCount;
+  final int rankValue;
 
   SearchItem toSearchItem() => SearchItem(
     id: PlatformConfig.bookKey(id),
@@ -179,6 +183,7 @@ class PlatformBookDetail {
     this.signed = false,
     this.tags = const [],
     this.characters = const [],
+    this.support,
     this.authorTitle = '',
     this.authorBio = '',
     this.authorBookCount = 0,
@@ -211,6 +216,7 @@ class PlatformBookDetail {
             platformStr(tag),
         ],
         characters: BookCharacter.listFromJson(json['characters']),
+        support: PlatformBookSupport.tryParse(json['support']),
         authorTitle: platformStr(json['author_title']),
         authorBio: platformStr(json['author_bio']),
         authorBookCount: platformInt(json['author_book_count']),
@@ -236,6 +242,7 @@ class PlatformBookDetail {
   final bool signed;
   final List<String> tags;
   final List<BookCharacter> characters;
+  final PlatformBookSupport? support;
   final String authorTitle;
   final String authorBio;
   final int authorBookCount;
@@ -263,6 +270,7 @@ class PlatformBookDetail {
     signed: signed,
     tags: tags.isEmpty ? book.tags : tags,
     characters: characters,
+    support: support,
     authorTitle: authorTitle,
     authorBio: authorBio,
     authorBookCount: authorBookCount,

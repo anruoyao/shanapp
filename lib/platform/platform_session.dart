@@ -37,6 +37,7 @@ class PlatformSession {
 
   static Future<void> updateWallet(
     PlatformAccount owner, {
+    int? coins,
     required int score,
   }) async {
     if (account != owner) return;
@@ -44,6 +45,7 @@ class PlatformSession {
     if (profile == null) return;
     await SpUtil.putObject(PrefsKeys.platformUser, {
       ...profile.toJson(),
+      'jinbi': ?coins,
       'score': score,
     });
   }

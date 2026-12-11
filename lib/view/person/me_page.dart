@@ -15,6 +15,7 @@ import 'package:book/service/app_update_service.dart';
 import 'package:book/service/tel_and_sms_service.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/category_page.dart';
+import 'package:book/view/person/author_center_page.dart';
 import 'package:book/view/person/info_page.dart';
 import 'package:book/view/person/profile_page.dart';
 import 'package:book/view/person/rewards_page.dart';
@@ -65,9 +66,11 @@ class Me extends ConsumerWidget {
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.doc_text,
-                  label: '作品管理',
+                  label: '作者中心',
                   tint: const Color(0xFF91A36A),
-                  onTap: () => _notice('作品管理暂未开放，敬请期待'),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const AuthorCenterPage()),
+                  ),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.book,

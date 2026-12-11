@@ -4,6 +4,7 @@ import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_navigation.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
+import 'package:book/view/book/platform_rank_page.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -613,12 +614,10 @@ void _openCategoryRank(
 }) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => PlatformBookListPage(
+      builder: (_) => PlatformRankPage(
         title: category == null ? '荣誉殿堂' : '${category.name}排行',
-        showRank: true,
-        loadPage: (_) async => PlatformBookPage(
-          list: await api.rank(categoryId: category?.id ?? 0),
-        ),
+        categoryId: category?.id ?? 0,
+        api: api,
       ),
     ),
   );

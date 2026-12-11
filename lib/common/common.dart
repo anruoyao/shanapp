@@ -23,5 +23,6 @@ class PrefsKeys {
   static const platformToken = 'platform_token';
   static const platformUser = 'platform_user';
   static const platformPendingExchange = 'platform_pending_exchange';
+  static const platformPendingSupport = 'platform_pending_support';
 }
 

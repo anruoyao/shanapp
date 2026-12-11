@@ -1,6 +1,5 @@
-import 'dart:math';
-
 import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_request_id.dart';
 
 enum PlatformTicket {
   recommend('推荐票', 10),
@@ -42,14 +41,8 @@ class PlatformRewards {
 class PlatformTicketExchange {
   const PlatformTicketExchange._(this.type, this.requestId);
 
-  factory PlatformTicketExchange.create(PlatformTicket type) {
-    final random = Random.secure();
-    final requestId = List.generate(
-      16,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
-    return PlatformTicketExchange._(type, requestId);
-  }
+  factory PlatformTicketExchange.create(PlatformTicket type) =>
+      PlatformTicketExchange._(type, newPlatformRequestId());
 
   final PlatformTicket type;
   final String requestId;
@@ -59,8 +52,7 @@ class PlatformTicketExchange {
   static PlatformTicketExchange? tryParse(Object? data) {
     final json = platformMap(data);
     final requestId = json['request_id'];
-    if (requestId is! String ||
-        !RegExp(r'^[0-9a-f]{32}$').hasMatch(requestId)) {
+    if (requestId is! String || !isPlatformRequestId(requestId)) {
       return null;
     }
     for (final type in PlatformTicket.values) {
