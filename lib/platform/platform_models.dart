@@ -450,6 +450,7 @@ class PlatformChapter {
     this.index = 0,
     this.isFree = true,
     this.bought = false,
+    this.reason = '',
     this.words = 0,
     this.updateTime = '',
   });
@@ -461,6 +462,7 @@ class PlatformChapter {
         index: platformInt(json['index']),
         isFree: json['is_free'] == null || platformBool(json['is_free']),
         bought: platformBool(json['bought']),
+        reason: platformStr(json['reason']),
         words: platformInt(json['words'] ?? json['word_count']),
         updateTime: platformStr(json['update_time']),
       );
@@ -470,6 +472,7 @@ class PlatformChapter {
   final int index;
   final bool isFree;
   final bool bought;
+  final String reason;
 
   /// Older catalog responses omit the count; 0 means unavailable.
   final int words;
@@ -583,6 +586,7 @@ class PlatformUser {
     this.vipCard = 0,
     this.vipCardUntil = '',
     this.buyCount = 0,
+    this.createdAt = '',
   });
 
   factory PlatformUser.fromJson(Map<String, dynamic> json) => PlatformUser(
@@ -599,6 +603,7 @@ class PlatformUser {
     vipCard: platformInt(json['vip_card']),
     vipCardUntil: platformStr(json['vip_card_until']),
     buyCount: platformInt(json['buy_count']),
+    createdAt: platformStr(json['created_at']),
   );
 
   final int id;
@@ -614,6 +619,7 @@ class PlatformUser {
   final int vipCard;
   final String vipCardUntil;
   final int buyCount;
+  final String createdAt;
 
   String get displayName => nickname.isNotEmpty ? nickname : username;
 
@@ -631,6 +637,7 @@ class PlatformUser {
     'vip_card': vipCard,
     'vip_card_until': vipCardUntil,
     'buy_count': buyCount,
+    'created_at': createdAt,
   };
 }
 

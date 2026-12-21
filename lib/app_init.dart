@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:book/common/common.dart';
+import 'package:book/platform/platform_config.dart';
 
 class AppInit {
   static FlutterExceptionHandler? _prevFlutterError;
@@ -97,6 +98,7 @@ class AppInit {
     }
 
     await SpUtil.getInstance();
+    await PlatformConfig.loadAppChannel();
     // Single-file reader.db — drop legacy multi-DB files (no migration).
     await ReaderDatabase.wipeLegacyDatabases();
     // Drop pre-reader.db SpUtil page-layout keys (`*pages*`).
@@ -115,7 +117,8 @@ class AppInit {
       final pkg = await PackageInfo.fromPlatform();
       SpUtil.putString(PrefsKeys.version, '${pkg.version}+${pkg.buildNumber}');
     } catch (_) {
-      if (!SpUtil.haveKey(PrefsKeys.version) || SpUtil.getString(PrefsKeys.version).isEmpty) {
+      if (!SpUtil.haveKey(PrefsKeys.version) ||
+          SpUtil.getString(PrefsKeys.version).isEmpty) {
         SpUtil.putString(PrefsKeys.version, '1.0.0+1');
       }
     }

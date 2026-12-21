@@ -513,6 +513,18 @@ class _ReadBookState extends ConsumerState<ReadBook> {
                 ),
                 child: const Text('订阅全书 / 补订新增章节'),
               ),
+            if (canSubscribe)
+              TextButton.icon(
+                onPressed: () => _subscription.subscribeChapterRange(
+                  context,
+                  _api,
+                  chapter.bookId,
+                  initialChapterId: chapter.chapterId,
+                  retry: refreshAccess,
+                ),
+                icon: const Icon(Icons.format_list_numbered, size: 18),
+                label: const Text('自定义连续章节范围'),
+              ),
             TextButton(onPressed: retry, child: const Text('重新检查阅读权限')),
           ],
         ),

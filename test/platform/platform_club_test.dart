@@ -1,13 +1,16 @@
 import 'dart:async';
 
+import 'package:book/common/pic_widget.dart';
+import 'package:book/common/local_store.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_club.dart';
 import 'package:book/platform/platform_club_wap.dart';
-import 'package:book/common/local_store.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:book/view/community/community_page.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -92,6 +95,34 @@ void main() {
     expect(detail.reposts.single.repostId, 22);
     expect(detail.nextReply, 21);
     expect(detail.nextRepost, isNull);
+  });
+
+  test('club book cover aliases resolve relative and protocol URLs', () {
+    final relative = PlatformClubBook.fromJson({
+      'cover': '',
+      'cover_url': '/uploads/books/relative.jpg?size=small&amp;v=2',
+    });
+    final ico = PlatformClubBook.fromJson({
+      'cover': ' ',
+      'ico': '//cdn.example.com/books/ico.jpg',
+    });
+    final empty = PlatformClubBook.fromJson({'cover': '', 'ico': null});
+
+    expect(
+      relative.cover,
+      '${PlatformConfig.webBase}/uploads/books/relative.jpg?size=small&v=2',
+    );
+    expect(ico.cover, 'https://cdn.example.com/books/ico.jpg');
+    expect(empty.cover, isEmpty);
+    expect(PicWidget.normalizeUrl('uploads/books/direct.jpg'), isEmpty);
+    expect(
+      PicWidget.normalizeUrl(
+        'uploads/books/direct.jpg',
+        baseUrl: PlatformConfig.webBase,
+      ),
+      '${PlatformConfig.webBase}/uploads/books/direct.jpg',
+    );
+    expect(PicWidget.normalizeUrl(''), isEmpty);
   });
 
   test(
@@ -240,6 +271,31 @@ void main() {
     api.requests[2].completer.complete(_feedWithTitle('全部内容'));
     await tester.pump();
     expect(find.text('全部内容'), findsOneWidget);
+  });
+
+  testWidgets('community shows a placeholder for books without covers', (
+    tester,
+  ) async {
+    final api = _PendingClubApi();
+    await tester.pumpWidget(MaterialApp(home: CommunityPage(api: api)));
+    await tester.pump();
+
+    api.requests.single.completer.complete(
+      PlatformClubFeedPage(
+        items: [
+          PlatformClubTopic(
+            id: 1,
+            title: '带空封面的推荐',
+            type: 'recommendation',
+            books: [PlatformClubBook(id: 2, title: '封面暂缺')],
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('封面暂缺'), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.book), findsOneWidget);
   });
 }
 

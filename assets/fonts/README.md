@@ -6,6 +6,7 @@
 |------|----------------------------|----------------|------|
 | `HarmonyOS_Sans_SC_Regular.ttf` | `HarmonyOSSansSC` | `HarmonyOS Sans SC` | Default CJK body (~7.9 MB) |
 | `HarmonyOS_Sans_SC_LICENSE.txt` | — | — | Upstream license |
+| `QingLiu.ttf` | `QingLiu` | `aoyagireisyosimo2,青柳隷書SIMO2_T` | User-provided Author Assistant display face |
 
 Flutter paints with family `HarmonyOSSansSC`.  
 At startup, `ReaderFontBootstrap` copies the TTF into app support so  

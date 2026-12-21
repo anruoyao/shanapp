@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:book/common/app_log.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_author.dart';
@@ -51,29 +53,42 @@ class PlatformApi {
 
   // ---- 书城 / 内容 ----------------------------------------------------------
 
-  Future<PlatformHome> home({String channel = 'boy'}) async =>
-      PlatformHome.fromJson(
-        platformMap(await _get('home', {'channel': channel})),
-      );
+  Future<PlatformHome> home({String? channel}) async => PlatformHome.fromJson(
+    platformMap(
+      await _get('home', {'channel': channel ?? PlatformConfig.appChannel}),
+    ),
+  );
 
-  Future<List<PlatformCategory>> categories() async {
-    final data = platformMap(await _get('categories'));
+  Future<List<PlatformCategory>> categories({String? channel}) async {
+    final data = platformMap(
+      await _get('categories', {
+        'channel': channel ?? PlatformConfig.appChannel,
+      }),
+    );
     return [
       for (final item in platformMapList(data['list']))
         PlatformCategory.fromJson(item),
     ];
   }
 
-  Future<PlatformCategoryStore> categoryStore(int categoryId) async =>
-      PlatformCategoryStore.fromJson(
-        platformMap(await _get('category/store', {'category_id': categoryId})),
-      );
+  Future<PlatformCategoryStore> categoryStore(
+    int categoryId, {
+    String? channel,
+  }) async => PlatformCategoryStore.fromJson(
+    platformMap(
+      await _get('category/store', {
+        'category_id': categoryId,
+        'channel': channel ?? PlatformConfig.appChannel,
+      }),
+    ),
+  );
 
   Future<PlatformBookPage> books({
     int categoryId = 0,
     String sort = 'update',
     String state = 'all',
     int page = 1,
+    String? channel,
   }) async => PlatformBookPage.fromJson(
     platformMap(
       await _get('books', {
@@ -81,6 +96,7 @@ class PlatformApi {
         'sort': sort,
         'state': state,
         'page': page,
+        'channel': channel ?? PlatformConfig.appChannel,
       }),
     ),
   );
@@ -88,7 +104,7 @@ class PlatformApi {
   Future<List<PlatformBook>> rank({
     String type = 'sale',
     String period = 'week',
-    String channel = '',
+    String? channel,
     int categoryId = 0,
     bool signedOnly = false,
   }) async {
@@ -96,7 +112,9 @@ class PlatformApi {
       await _get('rank', {
         'type': type,
         'period': period,
-        if (channel.isNotEmpty) 'channel': channel,
+        'channel': channel == null || channel.isEmpty
+            ? PlatformConfig.appChannel
+            : channel,
         if (signedOnly) 'signed': 1,
         'category_id': categoryId,
       }),
@@ -107,10 +125,19 @@ class PlatformApi {
     ];
   }
 
-  Future<PlatformBookPage> search(String keyword, {int page = 1}) async =>
-      PlatformBookPage.fromJson(
-        platformMap(await _get('search', {'q': keyword, 'page': page})),
-      );
+  Future<PlatformBookPage> search(
+    String keyword, {
+    int page = 1,
+    String? channel,
+  }) async => PlatformBookPage.fromJson(
+    platformMap(
+      await _get('search', {
+        'q': keyword,
+        'page': page,
+        'channel': channel ?? PlatformConfig.appChannel,
+      }),
+    ),
+  );
 
   Future<PlatformBookDetail> book(int bookId) async =>
       PlatformBookDetail.fromJson(
@@ -462,15 +489,26 @@ class PlatformApi {
 
   Future<PlatformAuthorBook> saveAuthorBook(
     PlatformAccount account,
-    PlatformAuthorBookEdit edit,
-  ) async {
+    PlatformAuthorBookEdit edit, {
+    String? coverPath,
+  }) async {
+    final multipartFields = edit.toJson();
+    final characters = multipartFields.remove('characters');
+    if (characters is List) {
+      multipartFields['characters_json'] = jsonEncode(characters);
+    }
     final book = PlatformAuthorBook.fromJson(
       platformMap(
         await _send(
           'author/book',
           post: true,
           authToken: account.token,
-          body: edit.toJson(),
+          body: coverPath == null || coverPath.trim().isEmpty
+              ? edit.toJson()
+              : FormData.fromMap({
+                  ...multipartFields,
+                  'cover': await MultipartFile.fromFile(coverPath),
+                }),
         ),
       ),
     );
@@ -544,6 +582,93 @@ class PlatformApi {
         platformInt(data['deleted']) != chapterIds.length) {
       throw PlatformApiException(-1, '章节删除结果异常，请刷新章节列表确认');
     }
+  }
+
+  /// Writing calendar for the captured author account. The account token is
+  /// passed explicitly so an old screen can never read a newly logged-in
+  /// account's calendar.
+  Future<PlatformAuthorCalendar> authorCalendar(
+    PlatformAccount account, {
+    String? month,
+  }) async =>
+      PlatformAuthorCalendar.tryParse(
+        await _send(
+          'author/calendar',
+          authToken: account.token,
+          query: {if (month != null && month.isNotEmpty) 'month': month},
+        ),
+      ) ??
+      (throw PlatformApiException(-1, '创作日历返回格式异常'));
+
+  Future<PlatformAuthorMetrics> authorMetrics(
+    PlatformAccount account,
+    int bookId, {
+    String range = '7d',
+  }) async =>
+      PlatformAuthorMetrics.tryParse(
+        await _send(
+          'author/metrics',
+          authToken: account.token,
+          query: {'book_id': bookId, 'range': range},
+        ),
+        bookId,
+      ) ??
+      (throw PlatformApiException(-1, '作品数据返回格式异常'));
+
+  Future<PlatformAuthorEarnings> authorEarnings(
+    PlatformAccount account,
+    int bookId, {
+    required String month,
+  }) async =>
+      PlatformAuthorEarnings.tryParse(
+        await _send(
+          'author/earnings',
+          authToken: account.token,
+          query: {'book_id': bookId, 'month': month},
+        ),
+        bookId,
+      ) ??
+      (throw PlatformApiException(-1, '稿费数据返回格式异常'));
+
+  Future<void> deleteAuthorBook(PlatformAccount account, int bookId) async {
+    final data = platformMap(
+      await _send(
+        'author/book/delete',
+        post: true,
+        authToken: account.token,
+        body: {'book_id': bookId},
+      ),
+    );
+    if (platformInt(data['book_id']) != bookId ||
+        (data.containsKey('deleted') && !platformBool(data['deleted']))) {
+      throw PlatformApiException(-1, '作品删除结果异常，请刷新作品列表确认');
+    }
+  }
+
+  Future<PlatformMessagePage> messages(
+    PlatformAccount account, {
+    String? cursor,
+    String type = 'all',
+  }) async =>
+      PlatformMessagePage.tryParse(
+        await _send(
+          'messages/inbox',
+          authToken: account.token,
+          query: {
+            if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+            'type': type,
+          },
+        ),
+      ) ??
+      (throw PlatformApiException(-1, '消息列表返回格式异常'));
+
+  Future<void> markMessageRead(PlatformAccount account, Object id) async {
+    await _send(
+      'messages/read',
+      post: true,
+      authToken: account.token,
+      body: {'id': id},
+    );
   }
 
   // ---- 账号 -----------------------------------------------------------------
@@ -764,7 +889,7 @@ class PlatformApi {
   Future<Object?> _send(
     String route, {
     Map<String, dynamic>? query,
-    Map<String, dynamic>? body,
+    Object? body,
     bool post = false,
     String? authToken,
   }) async {

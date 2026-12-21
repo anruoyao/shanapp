@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:book/common/app_colors.dart';
 import 'package:book/common/pic_widget.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_navigation.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
@@ -11,9 +14,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 /// WAP 分类目录：左侧频道，右侧分类封面与作品数。
 class CategoryPage extends StatefulWidget {
-  const CategoryPage({this.initialChannel = 'boy', this.api, super.key});
+  const CategoryPage({this.initialChannel, this.api, super.key});
 
-  final String initialChannel;
+  final String? initialChannel;
   final PlatformApi? api;
 
   @override
@@ -22,8 +25,22 @@ class CategoryPage extends StatefulWidget {
 
 class _CategoryPageState extends State<CategoryPage> {
   late final PlatformApi _api = widget.api ?? PlatformApi.instance;
-  late String _channel = widget.initialChannel == 'girl' ? 'girl' : 'boy';
-  late Future<List<PlatformCategory>> _categories = _api.categories();
+  late String _channel =
+      (widget.initialChannel ?? PlatformConfig.appChannel) == 'girl'
+      ? 'girl'
+      : 'boy';
+  late Future<List<PlatformCategory>> _categories = _api.categories(
+    channel: _channel,
+  );
+
+  void _switchChannel(String channel) {
+    if (channel == _channel) return;
+    setState(() {
+      _channel = channel;
+      _categories = _api.categories(channel: channel);
+    });
+    unawaited(PlatformConfig.setAppChannel(channel));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +64,7 @@ class _CategoryPageState extends State<CategoryPage> {
                     ('girl', '女生'),
                   ])
                     TextButton(
-                      onPressed: () => setState(() => _channel = channel),
+                      onPressed: () => _switchChannel(channel),
                       style: TextButton.styleFrom(
                         foregroundColor: channel == _channel ? p.accent : p.ink,
                         minimumSize: const Size.fromHeight(49),
@@ -55,7 +72,8 @@ class _CategoryPageState extends State<CategoryPage> {
                       child: Text(label),
                     ),
                   TextButton(
-                    onPressed: () => _openCategoryRank(context, _api),
+                    onPressed: () =>
+                        _openCategoryRank(context, _api, channel: _channel),
                     style: TextButton.styleFrom(
                       foregroundColor: p.ink,
                       minimumSize: const Size.fromHeight(49),
@@ -75,8 +93,9 @@ class _CategoryPageState extends State<CategoryPage> {
                   if (snapshot.hasError) {
                     return _CategoryLoadError(
                       error: snapshot.error!,
-                      onRetry: () =>
-                          setState(() => _categories = _api.categories()),
+                      onRetry: () => setState(
+                        () => _categories = _api.categories(channel: _channel),
+                      ),
                     );
                   }
                   final items = snapshot.requireData
@@ -161,6 +180,7 @@ class _CategoryStorePage extends StatefulWidget {
 class _CategoryStorePageState extends State<_CategoryStorePage> {
   late Future<PlatformCategoryStore> _store = widget.api.categoryStore(
     widget.category.id,
+    channel: widget.category.channel,
   );
 
   static const _sections = [
@@ -177,6 +197,7 @@ class _CategoryStorePageState extends State<_CategoryStorePage> {
           categoryId: widget.category.id,
           categoryName: widget.category.name,
           initialState: state,
+          channel: widget.category.channel,
           api: widget.api,
         ),
       ),
@@ -209,7 +230,12 @@ class _CategoryStorePageState extends State<_CategoryStorePage> {
         '排行',
         Icons.bar_chart_rounded,
         const Color(0xFF9370E8),
-        () => _openCategoryRank(context, widget.api, category: widget.category),
+        () => _openCategoryRank(
+          context,
+          widget.api,
+          category: widget.category,
+          channel: widget.category.channel,
+        ),
       ),
       (
         '完本',
@@ -266,7 +292,10 @@ class _CategoryStorePageState extends State<_CategoryStorePage> {
                 _CategoryLoadError(
                   error: snapshot.error!,
                   onRetry: () => setState(
-                    () => _store = widget.api.categoryStore(widget.category.id),
+                    () => _store = widget.api.categoryStore(
+                      widget.category.id,
+                      channel: widget.category.channel,
+                    ),
                   ),
                 )
               else
@@ -387,6 +416,7 @@ class CategoryWorksPage extends StatefulWidget {
     required this.categoryId,
     required this.categoryName,
     this.initialState = 'all',
+    this.channel,
     this.api,
     super.key,
   });
@@ -394,6 +424,7 @@ class CategoryWorksPage extends StatefulWidget {
   final int categoryId;
   final String categoryName;
   final String initialState;
+  final String? channel;
   final PlatformApi? api;
 
   @override
@@ -449,6 +480,7 @@ class _CategoryWorksPageState extends State<CategoryWorksPage> {
                   sort: sort,
                   state: state,
                   page: page,
+                  channel: widget.channel,
                 ),
               ),
             ),
@@ -611,12 +643,14 @@ void _openCategoryRank(
   BuildContext context,
   PlatformApi api, {
   PlatformCategory? category,
+  String? channel,
 }) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => PlatformRankPage(
         title: category == null ? '荣誉殿堂' : '${category.name}排行',
         categoryId: category?.id ?? 0,
+        channel: channel ?? category?.channel ?? PlatformConfig.appChannel,
         api: api,
       ),
     ),

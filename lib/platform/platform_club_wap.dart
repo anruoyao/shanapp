@@ -1,4 +1,5 @@
 import 'package:book/platform/platform_club.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
@@ -9,7 +10,7 @@ import 'package:html/parser.dart' as html_parser;
 /// `/api/v1/index.php?r=club/*` is deployed.
 class PlatformClubWapParser {
   PlatformClubWapParser({Uri? baseUri})
-    : baseUri = baseUri ?? Uri.parse('https://shbook.top/');
+    : baseUri = baseUri ?? Uri.parse('${PlatformConfig.webBase}/');
 
   final Uri baseUri;
 

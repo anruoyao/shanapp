@@ -412,7 +412,8 @@ class _CatalogApi extends PlatformApi {
   bool _failedSerial = false;
 
   @override
-  Future<PlatformHome> home({String channel = 'boy'}) async {
+  Future<PlatformHome> home({String? channel}) async {
+    channel ??= 'boy';
     channels.add(channel);
     if (channel == 'girl') {
       return PlatformHome(
@@ -441,12 +442,15 @@ class _CatalogApi extends PlatformApi {
   }
 
   @override
-  Future<List<PlatformCategory>> categories() async => [
+  Future<List<PlatformCategory>> categories({String? channel}) async => [
     PlatformCategory(id: 11, name: '玄幻', channel: 'boy', bookCount: 27),
   ];
 
   @override
-  Future<PlatformCategoryStore> categoryStore(int categoryId) async {
+  Future<PlatformCategoryStore> categoryStore(
+    int categoryId, {
+    String? channel,
+  }) async {
     storeIds.add(categoryId);
     return PlatformCategoryStore(
       shelves: {
@@ -464,6 +468,7 @@ class _CatalogApi extends PlatformApi {
     String sort = 'update',
     String state = 'all',
     int page = 1,
+    String? channel,
   }) async {
     bookQueries.add((categoryId, sort, state, page));
     if (state == 'serial') {

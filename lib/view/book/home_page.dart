@@ -261,34 +261,40 @@ class _HomeSkeleton extends StatelessWidget {
         children: [
           // 轮播
           Container(
+            key: const ValueKey('home-banner-card'),
             margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
-            height: 172,
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+            height: _bannerCardHeight(context),
             decoration: BoxDecoration(
-              color: p.dark ? p.fill : const Color(0xFFF5F6F8),
-              borderRadius: BorderRadius.circular(14),
+              color: p.sheet,
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: p.cardBorder),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SkeletonBox(width: 92, height: 146, radius: 3),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      SkeletonBox(width: 168, height: 20),
-                      SizedBox(height: 10),
-                      SkeletonBox(width: 96, height: 12),
-                      Spacer(),
-                      SkeletonBox(height: 12),
-                      SizedBox(height: 8),
-                      SkeletonBox(width: 190, height: 12),
-                    ],
-                  ),
+            child: ColoredBox(
+              color: p.fill,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SkeletonBox(width: 92, height: 123, radius: 3),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          SkeletonBox(width: 168, height: 20),
+                          SizedBox(height: 10),
+                          SkeletonBox(width: 96, height: 12),
+                          Spacer(),
+                          SkeletonBox(height: 12),
+                          SizedBox(height: 8),
+                          SkeletonBox(width: 190, height: 12),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           // 快捷入口
@@ -538,6 +544,29 @@ class _HomeBody extends StatelessWidget {
 // Banner
 // ---------------------------------------------------------------------------
 
+const int _initialBannerPage = 10000;
+
+double _bannerCardHeight(BuildContext context) => math.max(
+  188.0,
+  188 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 5,
+);
+
+/// Maps an unbounded PageView index to a book in the repeating banner list.
+int bannerBookIndexForPage(int pageIndex, int bookCount) {
+  if (bookCount <= 0) {
+    throw ArgumentError.value(bookCount, 'bookCount', 'must be greater than 0');
+  }
+  return pageIndex % bookCount;
+}
+
+/// Chooses a distant page that still displays the first banner book.
+int bannerInitialPageForCount(int bookCount) {
+  if (bookCount <= 0) {
+    throw ArgumentError.value(bookCount, 'bookCount', 'must be greater than 0');
+  }
+  return (_initialBannerPage ~/ bookCount) * bookCount;
+}
+
 class _BannerCarousel extends StatefulWidget {
   const _BannerCarousel({required this.books, required this.active, super.key});
 
@@ -549,9 +578,18 @@ class _BannerCarousel extends StatefulWidget {
 }
 
 class _BannerCarouselState extends State<_BannerCarousel> {
-  final PageController _controller = PageController();
+  late final PageController _controller;
   Timer? _timer;
-  int _index = 0;
+  late int _page;
+
+  @override
+  void initState() {
+    super.initState();
+    _page = widget.books.length > 1
+        ? bannerInitialPageForCount(widget.books.length)
+        : 0;
+    _controller = PageController(initialPage: _page);
+  }
 
   @override
   void didChangeDependencies() {
@@ -569,18 +607,59 @@ class _BannerCarouselState extends State<_BannerCarousel> {
     _timer?.cancel();
     if (!widget.active ||
         widget.books.length < 2 ||
+        _activePointers.isNotEmpty ||
         MediaQuery.disableAnimationsOf(context)) {
       return;
     }
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted || !_controller.hasClients) return;
-      final next = (_index + 1) % widget.books.length;
+      if (!mounted ||
+          !_controller.hasClients ||
+          _activePointers.isNotEmpty ||
+          _controller.position.isScrollingNotifier.value) {
+        return;
+      }
       _controller.animateToPage(
-        next,
+        _page + 1,
         duration: const Duration(milliseconds: 420),
         curve: Curves.easeOutCubic,
       );
     });
+  }
+
+  final Set<int> _activePointers = {};
+
+  void _onPointerDown(PointerDownEvent event) {
+    _activePointers.add(event.pointer);
+    _timer?.cancel();
+  }
+
+  void _onPointerFinished(PointerEvent event) {
+    _activePointers.remove(event.pointer);
+    if (_activePointers.isEmpty) _startAutoPlay();
+  }
+
+  void _goToPage(int page) {
+    _timer?.cancel();
+    if (!_controller.hasClients) {
+      _startAutoPlay();
+      return;
+    }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.jumpToPage(page);
+      _startAutoPlay();
+      return;
+    }
+    unawaited(
+      _controller
+          .animateToPage(
+            page,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+            if (mounted && _activePointers.isEmpty) _startAutoPlay();
+          }),
+    );
   }
 
   @override
@@ -593,72 +672,82 @@ class _BannerCarouselState extends State<_BannerCarousel> {
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
+    final selectedIndex = bannerBookIndexForPage(_page, widget.books.length);
     return Container(
+      key: const ValueKey('home-banner-card'),
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
-      height: math.max(
-        188.0,
-        188 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 5,
-      ),
+      height: _bannerCardHeight(context),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: p.dark
-              ? [const Color(0xFF35262A), p.fill]
-              : [const Color(0xFFFFF1E4), const Color(0xFFFBE9E8)],
-        ),
+        color: p.sheet,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.cardBorder),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          PageView.builder(
-            controller: _controller,
-            itemCount: widget.books.length,
-            onPageChanged: (index) => setState(() => _index = index),
-            itemBuilder: (context, index) =>
-                _BannerSlide(book: widget.books[index], palette: p),
-          ),
-          if (widget.books.length > 1)
-            Positioned(
-              right: 10,
-              bottom: 6,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < widget.books.length; i++)
-                    GestureDetector(
-                      onTap: () => _controller.animateToPage(
-                        i,
-                        duration: const Duration(milliseconds: 320),
-                        curve: Curves.easeOutCubic,
-                      ),
-                      child: Semantics(
-                        label: '第${i + 1}条推荐',
-                        selected: i == _index,
-                        button: true,
-                        child: Container(
-                          width: 22,
-                          height: 22,
-                          alignment: Alignment.center,
-                          child: Container(
-                            width: i == _index ? 16 : 5,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              color: i == _index
-                                  ? p.sectionAccent
-                                  : p.inkSecondary.withValues(alpha: 0.32),
-                              borderRadius: BorderRadius.circular(3),
+      child: ColoredBox(
+        color: p.fill,
+        child: Listener(
+          onPointerDown: _onPointerDown,
+          onPointerUp: _onPointerFinished,
+          onPointerCancel: _onPointerFinished,
+          child: Stack(
+            children: [
+              PageView.builder(
+                key: const ValueKey('home-banner-page-view'),
+                controller: _controller,
+                physics: widget.books.length == 1
+                    ? const NeverScrollableScrollPhysics()
+                    : null,
+                itemCount: widget.books.length == 1 ? 1 : null,
+                onPageChanged: (page) => setState(() => _page = page),
+                itemBuilder: (context, page) => _BannerSlide(
+                  book: widget
+                      .books[bannerBookIndexForPage(page, widget.books.length)],
+                  palette: p,
+                ),
+              ),
+              if (widget.books.length > 1)
+                Positioned(
+                  right: 10,
+                  bottom: 6,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < widget.books.length; i++)
+                        GestureDetector(
+                          onTap: () {
+                            final nextPage =
+                                _page +
+                                (i - selectedIndex + widget.books.length) %
+                                    widget.books.length;
+                            _goToPage(nextPage);
+                          },
+                          child: Semantics(
+                            label: '第${i + 1}条推荐',
+                            selected: i == selectedIndex,
+                            button: true,
+                            child: Container(
+                              width: 22,
+                              height: 22,
+                              alignment: Alignment.center,
+                              child: Container(
+                                width: i == selectedIndex ? 16 : 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: i == selectedIndex
+                                      ? p.sectionAccent
+                                      : p.inkSecondary.withValues(alpha: 0.32),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -695,10 +784,13 @@ class _BannerSlide extends StatelessWidget {
                   decoration: BoxDecoration(boxShadow: p.coverShadow),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(7),
-                    child: PicWidget(
-                      book.cover,
-                      width: coverWidth,
-                      height: coverWidth / 0.75,
+                    child: ColoredBox(
+                      color: p.fill,
+                      child: PicWidget(
+                        book.cover,
+                        width: coverWidth,
+                        height: coverWidth / 0.75,
+                      ),
                     ),
                   ),
                 ),

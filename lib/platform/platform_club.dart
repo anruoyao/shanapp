@@ -1,3 +1,4 @@
+import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 
 /// 书友圈中关联的作品。
@@ -15,7 +16,7 @@ class PlatformClubBook {
         id: platformInt(json['id']),
         title: platformStr(json['title']),
         author: platformStr(json['author']),
-        cover: platformStr(json['cover'] ?? json['cover_url'] ?? json['ico']),
+        cover: _clubCoverUrl(json),
         available: json['available'] == null || platformBool(json['available']),
       );
 
@@ -194,4 +195,20 @@ int? _nullableInt(Object? value) {
   if (value == null || value == '') return null;
   final number = platformInt(value);
   return number > 0 ? number : null;
+}
+
+String _clubCoverUrl(Map<String, dynamic> json) {
+  for (final key in const [
+    'cover',
+    'cover_url',
+    'coverUrl',
+    'ico',
+    'ico_url',
+  ]) {
+    final value = platformStr(json[key]).trim();
+    if (value.isEmpty) continue;
+    final url = PlatformConfig.resolveMediaUrl(value);
+    if (url.isNotEmpty) return url;
+  }
+  return '';
 }

@@ -216,8 +216,13 @@ class _AuthorWorkPageState extends _WorkState<AuthorWorkPage> {
                   ListTile(
                     leading: const Icon(Icons.edit_outlined),
                     title: const Text('修改作品信息'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: busy ? null : () => _edit(book),
+                    subtitle: book.canEdit
+                        ? (book.status == 0 ? const Text('修改后重新提交审核') : null)
+                        : Text(book.editLockReason),
+                    trailing: Icon(
+                      book.canEdit ? Icons.chevron_right : Icons.lock_outline,
+                    ),
+                    onTap: busy || !book.canEdit ? null : () => _edit(book),
                   ),
                 ],
               ),

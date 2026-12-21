@@ -1,6 +1,7 @@
 import 'package:book/common/pic_widget.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_club.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_navigation.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/cupertino.dart';
@@ -567,7 +568,10 @@ class _ClubAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final url = PicWidget.normalizeUrl(author.avatar);
+    final url = PicWidget.normalizeUrl(
+      author.avatar,
+      baseUrl: PlatformConfig.webBase,
+    );
     return ClipOval(
       child: SizedBox(
         width: 40,
@@ -674,7 +678,23 @@ class _BookCard extends StatelessWidget {
         ),
         child: Row(
           children: [
-            PicWidget(book.cover, width: 55, height: 76, radius: 4),
+            PicWidget(
+              book.cover,
+              width: 55,
+              height: 76,
+              radius: 4,
+              baseUrl: PlatformConfig.webBase,
+              placeholder: const ColoredBox(
+                color: Color(0xFFEDEEF1),
+                child: Center(
+                  child: Icon(
+                    CupertinoIcons.book,
+                    color: Color(0xFF9A9DA5),
+                    size: 21,
+                  ),
+                ),
+              ),
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(

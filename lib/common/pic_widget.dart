@@ -11,6 +11,7 @@ class PicWidget extends StatelessWidget {
   final double radius;
   final int? cacheWidth;
   final Widget? placeholder;
+  final String? baseUrl;
 
   const PicWidget(
     this.url, {
@@ -22,6 +23,7 @@ class PicWidget extends StatelessWidget {
     this.radius = 0,
     this.cacheWidth,
     this.placeholder,
+    this.baseUrl,
   });
 
   Widget get _placeholder =>
@@ -33,13 +35,28 @@ class PicWidget extends StatelessWidget {
         fit: BoxFit.cover,
       );
 
-  /// Normalize cover URLs: trim, protocol-relative, common placeholders → empty.
-  static String normalizeUrl(String raw) {
-    var s = raw.trim();
-    if (s.isEmpty) return '';
-    if (s.startsWith('//')) s = 'https:$s';
-    // HTML-escaped ampersands
-    s = s.replaceAll('&amp;', '&');
+  /// Resolve cover URLs and map common placeholder images to an empty URL.
+  static String normalizeUrl(String raw, {String? baseUrl}) {
+    var value = raw.trim().replaceAll('&amp;', '&');
+    if (value.isEmpty) return '';
+    if (value.startsWith('//')) {
+      value = 'https:$value';
+    } else if (baseUrl != null &&
+        !(value.startsWith('http://') || value.startsWith('https://'))) {
+      final base = Uri.tryParse(baseUrl);
+      final relative = Uri.tryParse(value);
+      if (base == null || relative == null) return '';
+      final basePath = base.path.endsWith('/') ? base.path : '${base.path}/';
+      value = base.replace(path: basePath).resolveUri(relative).toString();
+    }
+
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return '';
+    }
+    final s = uri.toString();
     final lower = s.toLowerCase();
     if (lower.contains('loading.jpg') ||
         lower.contains('loading.png') ||
@@ -47,9 +64,6 @@ class PicWidget extends StatelessWidget {
         lower.contains('default_cover') ||
         lower.endsWith('/nocover.jpg') ||
         lower.endsWith('/nopic.gif')) {
-      return '';
-    }
-    if (!(s.startsWith('http://') || s.startsWith('https://'))) {
       return '';
     }
     return s;
@@ -85,7 +99,7 @@ class PicWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final src = normalizeUrl(url);
+    final src = normalizeUrl(url, baseUrl: baseUrl);
     Widget child;
     if (src.isEmpty) {
       child = _placeholder;

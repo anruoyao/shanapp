@@ -13,6 +13,7 @@ import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/reader/reader_preferences.dart';
 import 'package:book/route/routes.dart';
+import 'package:book/view/book/subscription_flow.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/cupertino.dart';
@@ -42,6 +43,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
 
   final _scroll = ScrollController();
   final _search = TextEditingController();
+  final _subscription = SubscriptionFlow();
 
   late final Book _book = widget.info.toBook();
 
@@ -358,6 +360,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
     final perRow = _grid ? _columns : 1;
     final rows = (items.length / perRow).ceil();
     final showLocate = items.any((item) => item.index == _currentIndex);
+    final showSubscription = widget.info.paidBook && _chapters.isNotEmpty;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Column(
       children: [
@@ -369,7 +372,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 key: const PageStorageKey('chapter-catalog'),
                 controller: _scroll,
                 padding: EdgeInsets.only(
-                  bottom: bottomInset + (showLocate ? 64 : 16),
+                  bottom:
+                      bottomInset +
+                      (showLocate ? 64 : 16) +
+                      (showSubscription ? 68 : 0),
                 ),
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
@@ -393,7 +399,64 @@ class _ChapterListPageState extends State<ChapterListPage> {
             ],
           ),
         ),
+        if (showSubscription)
+          Container(
+            decoration: BoxDecoration(
+              color: p.sheet,
+              border: Border(top: BorderSide(color: p.hairline)),
+            ),
+            padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 8),
+            child: Row(
+              spacing: 10,
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _subscribeBook,
+                    icon: const Icon(
+                      Icons.account_balance_wallet_outlined,
+                      size: 17,
+                    ),
+                    label: const Text('全书订阅 / 补订新增章节'),
+                  ),
+                ),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _subscribeRange,
+                    icon: const Icon(Icons.format_list_numbered, size: 17),
+                    label: const Text('选择章节范围'),
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
+    );
+  }
+
+  int? get _platformBookId => PlatformConfig.bookIdOf(
+    _book.bookUrl.trim().isNotEmpty ? _book.bookUrl : _book.id,
+  );
+
+  Future<void> _subscribeBook() async {
+    final bookId = _platformBookId;
+    if (bookId == null || bookId <= 0) return;
+    await _subscription.subscribeBook(
+      context,
+      widget.api ?? PlatformApi.instance,
+      bookId,
+      retry: () => _load(showLoading: false),
+    );
+  }
+
+  Future<void> _subscribeRange() async {
+    final bookId = _platformBookId;
+    if (bookId == null || bookId <= 0) return;
+    await _subscription.subscribeChapterRange(
+      context,
+      widget.api ?? PlatformApi.instance,
+      bookId,
+      catalog: _chapters,
+      retry: () => _load(showLoading: false),
     );
   }
 

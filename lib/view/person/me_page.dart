@@ -20,6 +20,7 @@ import 'package:book/view/person/info_page.dart';
 import 'package:book/view/person/profile_page.dart';
 import 'package:book/view/person/recharge_page.dart';
 import 'package:book/view/person/rewards_page.dart';
+import 'package:book/view/person/message_center_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/cupertino.dart';
@@ -70,7 +71,15 @@ class Me extends ConsumerWidget {
                   label: '作者中心',
                   tint: const Color(0xFF91A36A),
                   onTap: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(builder: (_) => const AuthorCenterPage()),
+                    PageRouteBuilder<void>(
+                      transitionDuration: const Duration(milliseconds: 420),
+                      reverseTransitionDuration: const Duration(
+                        milliseconds: 420,
+                      ),
+                      pageBuilder: (_, _, _) => const AuthorCenterPage(),
+                      transitionsBuilder: (_, animation, _, child) =>
+                          FadeTransition(opacity: animation, child: child),
+                    ),
                   ),
                 ),
                 _MenuEntry(
@@ -124,7 +133,7 @@ class Me extends ConsumerWidget {
                   icon: CupertinoIcons.bell,
                   label: '消息',
                   tint: const Color(0xFF65C9E8),
-                  onTap: () => _notice('消息功能暂未开放，敬请期待'),
+                  onTap: () => _openMessages(context),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.settings,
@@ -169,6 +178,16 @@ class Me extends ConsumerWidget {
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => RewardsPage(title: title)));
+  }
+
+  void _openMessages(BuildContext context) {
+    if (!PlatformSession.isLoggedIn) {
+      Routes.navigateTo(context, Routes.login);
+      return;
+    }
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const MessageCenterPage()));
   }
 
   void _openSettings(BuildContext context, WidgetRef ref, AppPalette p) {

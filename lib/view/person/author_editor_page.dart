@@ -1,9 +1,13 @@
+import 'dart:io' as io;
+
 import 'package:book/common/app_colors.dart';
+import 'package:book/common/pic_widget.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_author.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/view/person/author_page_components.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 abstract class _AuthorEditorState<T extends StatefulWidget>
     extends AuthorOwnedState<T> {
@@ -60,6 +64,12 @@ abstract class _AuthorEditorState<T extends StatefulWidget>
       if (mounted && isCurrent) {
         setState(() => error = e.toString());
         authorMessage(context, e.toString());
+      }
+    } catch (failure) {
+      if (mounted && isCurrent) {
+        final message = '保存失败：$failure';
+        setState(() => error = message);
+        authorMessage(context, message);
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -142,7 +152,15 @@ class _AuthorBookEditorPageState
   late final TextEditingController _title;
   late final TextEditingController _description;
   late final TextEditingController _tags;
+  late final TextEditingController _characters;
   int? _categoryId;
+  int? _appChannel;
+  int _charactersRevision = 0;
+  List<String> _originalCharacters = const [];
+  bool _loadingCharacters = false;
+  bool _charactersAvailable = true;
+  XFile? _selectedCover;
+  final ImagePicker _imagePicker = ImagePicker();
   late bool _completed;
 
   @override
@@ -152,9 +170,19 @@ class _AuthorBookEditorPageState
     _title = TextEditingController(text: book?.title ?? '');
     _description = TextEditingController(text: book?.description ?? '');
     _tags = TextEditingController(text: book?.tags ?? '');
+    _characters = TextEditingController(text: book?.characters.join('，') ?? '');
+    _charactersRevision = book?.charactersRevision ?? 0;
+    _originalCharacters = book?.characters ?? const [];
+    _loadingCharacters = book != null;
+    _charactersAvailable = book == null;
     _categoryId = book?.categoryId;
     if (_categoryId == 0) _categoryId = null;
+    _appChannel = book?.appChannel;
+    if (_appChannel == 0) _appChannel = null;
     _completed = book?.completed ?? false;
+    if (book != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadCharacters());
+    }
   }
 
   @override
@@ -162,7 +190,33 @@ class _AuthorBookEditorPageState
     _title.dispose();
     _description.dispose();
     _tags.dispose();
+    _characters.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadCharacters() async {
+    final book = widget.book;
+    if (book == null || !checkOwner()) return;
+    setState(() => _loadingCharacters = true);
+    try {
+      final work = await widget.api.authorWork(owner, book.id);
+      if (!mounted || !isCurrent) return;
+      setState(() {
+        _charactersAvailable = work.book.charactersAvailable;
+        _charactersRevision = work.book.charactersRevision;
+        _originalCharacters = work.book.characters;
+        _characters.text = _charactersAvailable
+            ? _originalCharacters.join('，')
+            : '';
+      });
+    } on PlatformApiException catch (error) {
+      if (mounted && isCurrent) {
+        setState(() => _charactersAvailable = false);
+        setState(() => this.error = '角色信息加载失败：${error.message}');
+      }
+    } finally {
+      if (mounted) setState(() => _loadingCharacters = false);
+    }
   }
 
   Map<int, String> get _categoryLabels {
@@ -183,16 +237,53 @@ class _AuthorBookEditorPageState
     };
   }
 
+  Future<void> _chooseCover() async {
+    if (busy || !checkOwner()) return;
+    try {
+      final cover = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1280,
+        maxHeight: 1920,
+        imageQuality: 86,
+      );
+      if (!mounted || cover == null) return;
+      setState(() {
+        _selectedCover = cover;
+        dirty = true;
+      });
+    } on Exception {
+      if (mounted) authorMessage(context, '无法打开图片选择器，请稍后重试');
+    }
+  }
+
   Future<void> _save() async {
-    if (busy || !checkOwner() || !(form.currentState?.validate() ?? false)) {
+    if (busy ||
+        _loadingCharacters ||
+        !checkOwner() ||
+        !(form.currentState?.validate() ?? false)) {
       return;
     }
     if (!checkText('作品名称', _title.text, 100) ||
         !checkText('作品简介', _description.text, 2000) ||
         !checkText('标签', _tags.text, 500, required: false) ||
-        _categoryId == null) {
+        _categoryId == null ||
+        _appChannel == null) {
       return;
     }
+    final characters = _characters.text
+        .split(RegExp(r'[,，、;；\n]+'))
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .toList(growable: false);
+    if (characters.length > 3 ||
+        characters.any((name) => name.runes.length > 40)) {
+      authorMessage(context, '主角名最多填写3位，每个名称不超过40字');
+      return;
+    }
+    final charactersChanged =
+        _charactersAvailable && widget.book == null ||
+        (_charactersAvailable &&
+            characters.join('\u0000') != _originalCharacters.join('\u0000'));
     await runSave(
       () => widget.api.saveAuthorBook(
         owner,
@@ -203,7 +294,11 @@ class _AuthorBookEditorPageState
           description: _description.text.trim(),
           tags: _tags.text.trim(),
           completed: _completed,
+          appChannel: _appChannel!,
+          characters: charactersChanged ? characters : null,
+          charactersRevision: charactersChanged ? _charactersRevision : null,
         ),
+        coverPath: _selectedCover?.path,
       ),
     );
   }
@@ -214,7 +309,7 @@ class _AuthorBookEditorPageState
     return editorPage(
       title: widget.book == null ? '创建作品' : '修改作品信息',
       action: FilledButton(
-        onPressed: busy || labels.isEmpty ? null : _save,
+        onPressed: busy || _loadingCharacters || labels.isEmpty ? null : _save,
         child: Text(widget.book == null ? '创建作品' : '保存修改'),
       ),
       children: [
@@ -222,6 +317,63 @@ class _AuthorBookEditorPageState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(AppDimens.coverRadius),
+                    child: SizedBox(
+                      width: 78,
+                      height: 104,
+                      child: _selectedCover == null
+                          ? PicWidget(
+                              widget.book?.cover ?? '',
+                              width: 78,
+                              height: 104,
+                              radius: AppDimens.coverRadius,
+                            )
+                          : Image.file(
+                              io.File(_selectedCover!.path),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => ColoredBox(
+                                color: AppPalette.of(context).canvas,
+                                child: const Icon(Icons.broken_image_outlined),
+                              ),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '作品封面',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '建议使用清晰、符合内容的竖版封面。',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppPalette.of(context).inkSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: busy ? null : _chooseCover,
+                          icon: const Icon(
+                            Icons.photo_library_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('选择封面'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
               TextFormField(
                 controller: _title,
                 enabled: !busy,
@@ -251,6 +403,24 @@ class _AuthorBookEditorPageState
               ),
               if (labels.isEmpty) const Text('暂无可选分类，请返回作者中心刷新。'),
               const SizedBox(height: 16),
+              DropdownButtonFormField<int>(
+                initialValue: _appChannel,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '目标读者 *'),
+                items: const [
+                  DropdownMenuItem(value: 1, child: Text('男频')),
+                  DropdownMenuItem(value: 2, child: Text('女频')),
+                ],
+                onChanged: busy
+                    ? null
+                    : (channel) => setState(() {
+                        _appChannel = channel;
+                        dirty = true;
+                      }),
+                validator: (channel) =>
+                    channel == null ? '请选择目标读者（男频/女频）' : null,
+              ),
+              const SizedBox(height: 16),
               TextFormField(
                 controller: _description,
                 enabled: !busy,
@@ -263,6 +433,30 @@ class _AuthorBookEditorPageState
                   alignLabelWithHint: true,
                 ),
               ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _characters,
+                enabled: !busy && !_loadingCharacters && _charactersAvailable,
+                onChanged: changed,
+                maxLines: 2,
+                validator: (value) =>
+                    (value ?? '').runes.length > 140 ? '主角名总长度不得超过140字' : null,
+                decoration: const InputDecoration(
+                  labelText: '主角名',
+                  hintText: '多位主角用逗号分隔，最多3位',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              if (_loadingCharacters)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: LinearProgressIndicator(),
+                ),
+              if (!_loadingCharacters && !_charactersAvailable)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('当前站点尚未启用主角资料，其他作品设置仍可保存。'),
+                ),
               const SizedBox(height: 16),
               TextFormField(
                 controller: _tags,
