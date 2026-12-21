@@ -76,6 +76,25 @@ void main() {
     },
   );
 
+  test('migrates the retired no-animation setting to simulation', () async {
+    await SpUtil.putString(
+      ReaderPreferences.configKey,
+      '{"flipType":"none","theme":"${ReaderTheme.night.alias}",'
+      '"showSegmentComments":false}',
+    );
+    final config = ReaderPreferences.loadConfig();
+    addTearDown(config.dispose);
+    expect(config.flipType, FlipType.simulation);
+    expect(config.theme.alias, ReaderTheme.night.alias);
+    expect(config.showSegmentComments, isFalse);
+
+    await ReaderPreferences.saveConfig(config);
+    expect(
+      SpUtil.getString(ReaderPreferences.configKey),
+      contains('"flipType":"simulation"'),
+    );
+  });
+
   test('stores notes independently for each book', () async {
     const bookmark = Bookmark(
       chapterIndex: 2,

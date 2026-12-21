@@ -1,11 +1,13 @@
 import 'dart:ui' as ui;
 
+import 'package:book/common/app_colors.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/model/home_model.dart';
 import 'package:book/model/shelf_model.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_book_support.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
@@ -32,12 +34,13 @@ void main() {
     (tester) async {
       await _setPhoneSize(tester);
       final api = _CatalogApi();
+      final theme = buildWeReadTheme(dark: false);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             homeModelProvider.overrideWith((_) => HomeModel(api: api)),
           ],
-          child: const MaterialApp(home: HomePage()),
+          child: MaterialApp(theme: theme, home: const HomePage()),
         ),
       );
       await tester.pumpAndSettle();
@@ -63,8 +66,30 @@ void main() {
       expect(find.text('唯一热度书目'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('女频'));
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      final boys = find.widgetWithText(TextButton, '男频');
+      final girls = find.widgetWithText(TextButton, '女频');
+      ui.Tristate selection(Finder tab) => tester
+          .getSemantics(tab)
+          .getSemanticsData()
+          .flagsCollection
+          .isSelected;
+      expect(selection(boys), ui.Tristate.isTrue);
+      expect(selection(girls), ui.Tristate.isFalse);
+      for (final tab in [boys, girls]) {
+        expect(tester.getSize(tab).width, greaterThanOrEqualTo(44));
+        expect(tester.getSize(tab).height, greaterThanOrEqualTo(44));
+      }
+      expect(
+        tester.widget<TextButton>(boys).style!.foregroundColor!.resolve({}),
+        theme.bottomNavigationBarTheme.selectedItemColor,
+      );
+      await tester.tap(girls);
       await tester.pumpAndSettle();
+      expect(selection(boys), ui.Tristate.isFalse);
+      expect(selection(girls), ui.Tristate.isTrue);
+      semantics.dispose();
       expect(api.channels, ['boy', 'girl']);
       expect(find.text('女频畅销书'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-trend-carousel')), findsNothing);
@@ -112,7 +137,8 @@ void main() {
     expect(find.byType(ImageFiltered), findsOneWidget);
     expect(find.text('签约作品'), findsNothing);
 
-    final actionY = tester.getTopLeft(find.text('订阅')).dy.floor() - 32;
+    final subscribe = find.widgetWithText(InkWell, '订阅').first;
+    final actionY = tester.getTopLeft(subscribe).dy.floor() + 4;
     final introY = tester.getTopLeft(find.text('暂无作品简介。')).dy.floor();
     final render =
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -137,103 +163,122 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('book details match WAP sections and limit review input', (
-    tester,
-  ) async {
-    await _setPhoneSize(tester);
-    final info = BookInfo(
-      id: 'book_900',
-      name: '详情测试书',
-      author: '测试作者',
-      category: '都市',
-      description: '${List.filled(8, '简介内容。').join()}第三行内容在折叠时隐藏。',
-      status: '连载',
-      updatedAt: '2026-12-04',
-      words: 68000,
-      ratingCount: 12000,
-      collectionCount: 38,
-      recommendationCount: 7,
-      chapterCount: 26,
-      paidBook: true,
-      signed: true,
-      tags: ['都市', '游戏'],
-      authorTitle: '大神',
-      authorBio: '暂无作者简介',
-      authorBookCount: 1,
-      editorName: '编辑甲',
-      teamName: '编辑团队甲',
-      latestChapter: '第二十六章 新篇',
-    );
-    final router = FluroRouter();
-    Routes.router = router;
-    router.define(
-      Routes.chapters,
-      handler: Handler(
-        handlerFunc: (context, params) => const Scaffold(body: Text('目录测试页')),
-      ),
-    );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [shelfModelProvider.overrideWith((_) => _DetailShelf())],
-        child: MaterialApp(home: BookDetail(info)),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('主页'), findsOneWidget);
-    expect(find.text('详情测试书'), findsOneWidget);
-    expect(find.text('6.8万字 | 1.2万点击 | 38收藏'), findsOneWidget);
-    expect(find.byType(ImageFiltered), findsNothing);
-    final actions = _expectUniformDetailActions(tester);
-    await tester.tap(actions.last);
-    await tester.pumpAndSettle();
-    expect(find.text('详情测试书'), findsOneWidget);
-    await tester.tap(actions.first);
-    await tester.pumpAndSettle();
-    expect(find.text('已收藏'), findsOneWidget);
-    await tester.tap(actions[2]);
-    await tester.pumpAndSettle();
-    expect(find.text('目录测试页'), findsOneWidget);
-    tester.state<NavigatorState>(find.byType(Navigator)).pop();
-    await tester.pumpAndSettle();
-    expect(find.text('已收藏'), findsOneWidget);
-    expect(find.text('书籍荣誉'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    final expandLink = find.textContaining('展开', findRichText: true).first;
-    await tester.ensureVisible(expandLink);
-    final paragraph = tester.renderObject<RenderParagraph>(expandLink);
-    final plainText = paragraph.text.toPlainText();
-    final linkStart = plainText.lastIndexOf('展开');
-    final linkBoxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: linkStart, extentOffset: linkStart + 2),
-    );
-    expect(linkBoxes, isNotEmpty);
-    await tester.tapAt(
-      tester.getTopLeft(expandLink) + linkBoxes.first.toRect().center,
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('第三行内容在折叠时隐藏', findRichText: true),
-      findsOneWidget,
-    );
-    final detailsList = find.byType(ListView).first;
-    for (var i = 0; i < 5 && find.text('发表评论').evaluate().isEmpty; i++) {
-      await tester.drag(detailsList, const Offset(0, -520));
+  testWidgets(
+    'book details prioritize editor and catalog and limit review input',
+    (tester) async {
+      await _setPhoneSize(tester);
+      final info = BookInfo(
+        id: 'book_900',
+        name: '详情测试书',
+        author: '测试作者',
+        category: '都市',
+        description: '${List.filled(8, '简介内容。').join()}第三行内容在折叠时隐藏。',
+        status: '连载',
+        updatedAt: '2026-12-04',
+        words: 68000,
+        ratingCount: 12000,
+        collectionCount: 38,
+        recommendationCount: 7,
+        support: PlatformBookSupport.tryParse({
+          'recommend': 12,
+          'urge': 2,
+          'monthly': 4,
+          'tips': {
+            'coins': 80,
+            'fans': [
+              {'nickname': '支持书友', 'coins': '80'},
+            ],
+          },
+        }),
+        chapterCount: 26,
+        paidBook: true,
+        signed: true,
+        tags: ['都市', '游戏'],
+        authorTitle: '大神',
+        authorBio: '暂无作者简介',
+        authorBookCount: 1,
+        editorName: '编辑甲',
+        teamName: '编辑团队甲',
+        latestChapter: '第二十六章 新篇',
+      );
+      final router = FluroRouter();
+      Routes.router = router;
+      router.define(
+        Routes.chapters,
+        handler: Handler(
+          handlerFunc: (context, params) => const Scaffold(body: Text('目录测试页')),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [shelfModelProvider.overrideWith((_) => _DetailShelf())],
+          child: MaterialApp(home: BookDetail(info)),
+        ),
+      );
       await tester.pumpAndSettle();
-    }
-    expect(find.text('发表评论'), findsOneWidget);
-    expect(find.text('粉丝贡献榜'), findsOneWidget);
-    expect(find.text('发红包'), findsOneWidget);
-    expect(find.text('/360'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '这本书很好看');
-    await tester.pump();
-    expect(find.text('354'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('立即阅读'));
-    expect(find.text('立即阅读'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.text('主页'), findsOneWidget);
+      expect(find.text('详情测试书'), findsOneWidget);
+      expect(find.text('6.8万字 | 1.2万点击 | 38收藏'), findsOneWidget);
+      expect(find.byType(ImageFiltered), findsNothing);
+      expect(find.text('编辑甲'), findsOneWidget);
+      expect(find.text('编辑团队 · 编辑团队甲'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('本书编辑')).dy,
+        lessThan(tester.getTopLeft(find.text('作品简介')).dy),
+      );
+      expect(find.text('最新 · 第二十六章 新篇'), findsOneWidget);
+      final actions = _expectUniformDetailActions(tester);
+      await tester.tap(actions.last);
+      await tester.pumpAndSettle();
+      expect(find.text('详情测试书'), findsOneWidget);
+      await tester.tap(actions.first);
+      await tester.pumpAndSettle();
+      expect(find.text('已收藏'), findsOneWidget);
+      await tester.tap(actions[2]);
+      await tester.pumpAndSettle();
+      expect(find.text('目录测试页'), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('已收藏'), findsOneWidget);
+      expect(find.text('支持作品'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final expandLink = find.textContaining('展开', findRichText: true).first;
+      await tester.ensureVisible(expandLink);
+      final paragraph = tester.renderObject<RenderParagraph>(expandLink);
+      final plainText = paragraph.text.toPlainText();
+      final linkStart = plainText.lastIndexOf('展开');
+      final linkBoxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: linkStart, extentOffset: linkStart + 2),
+      );
+      expect(linkBoxes, isNotEmpty);
+      await tester.tapAt(
+        tester.getTopLeft(expandLink) + linkBoxes.first.toRect().center,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('第三行内容在折叠时隐藏', findRichText: true),
+        findsOneWidget,
+      );
+      final detailsList = find.byType(ListView).first;
+      for (var i = 0; i < 5 && find.text('发表评论').evaluate().isEmpty; i++) {
+        await tester.drag(detailsList, const Offset(0, -520));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('发表评论'), findsOneWidget);
+      expect(find.text('粉丝贡献榜'), findsOneWidget);
+      expect(find.text('发红包'), findsOneWidget);
+      expect(find.text('/360'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '这本书很好看');
+      await tester.pump();
+      expect(find.text('354'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('开始阅读'));
+      expect(find.text('开始阅读'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('book details render at tablet width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1024, 900));
@@ -250,6 +295,11 @@ void main() {
       collectionCount: 11,
       chapterCount: 12,
       recommendationCount: 3,
+      support: PlatformBookSupport.tryParse({
+        'recommend': 3,
+        'urge': 0,
+        'monthly': 0,
+      }),
       signed: true,
       tags: ['都市', '游戏'],
     );
@@ -258,7 +308,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('宽屏详情书'), findsOneWidget);
-    expect(find.text('书籍荣誉'), findsOneWidget);
+    expect(find.text('支持作品'), findsOneWidget);
     _expectUniformDetailActions(tester);
     expect(tester.takeException(), isNull);
   });
@@ -319,20 +369,25 @@ void main() {
 List<Finder> _expectUniformDetailActions(WidgetTester tester) {
   final row = find
       .ancestor(of: find.text('签约作品'), matching: find.byType(Row))
-      .first;
+      .at(1);
   final labels = [
     for (final label in ['收藏', '订阅', '目录', '签约作品'])
       find.descendant(of: row, matching: find.text(label)),
   ];
+  expect(tester.getSize(row).height, 44);
+  for (final label in labels.take(3)) {
+    final button = find
+        .ancestor(of: label, matching: find.byType(InkWell))
+        .first;
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+  }
   final top = tester.getTopLeft(labels.first).dy;
   for (final label in labels) {
-    final text = tester.widget<Text>(label);
-    final cell = find.ancestor(of: label, matching: find.byType(Column)).first;
+    final cell = find.ancestor(of: label, matching: find.byType(Row)).first;
     final icon = find.descendant(of: cell, matching: find.byType(Icon));
-    expect(tester.getSize(icon), const Size.square(30));
-    expect(text.style?.fontSize, 14);
-    expect(text.style?.fontWeight, FontWeight.bold);
+    expect(tester.getSize(icon), const Size.square(16));
     expect(tester.getTopLeft(label).dy, top);
+    expect(tester.getCenter(icon).dx, lessThan(tester.getCenter(label).dx));
   }
   return labels;
 }

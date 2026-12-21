@@ -9,6 +9,7 @@ import 'package:book/event/event.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_session.dart';
+import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/foundation.dart';
 
@@ -35,6 +36,7 @@ class ShelfModel with ChangeNotifier {
   bool synced = false;
   bool needsSignIn = false;
 
+  bool get shelfLoaded => _loadedOwner == _owner;
   String? get syncIssue => _syncIssue;
   int get _owner => PlatformSession.account?.id ?? 0;
 
@@ -64,6 +66,9 @@ class ShelfModel with ChangeNotifier {
     }
     final books = await _books.getShelf(owner);
     if (_disposed || owner != _owner) return;
+    for (final book in books) {
+      if (_usesAccountProgress(book, owner)) _applyAccountProgress(book, owner);
+    }
     _loadedOwner = owner;
     shelf = books;
     final ids = books.map((book) => book.id).toSet();
@@ -180,14 +185,37 @@ class ShelfModel with ChangeNotifier {
     } while (_syncAgain);
   }
 
-  /// Reading history lives in the books table, independently of shelf entries.
+  bool _usesAccountProgress(Book book, int owner) =>
+      owner > 0 && book.sourceUrl == PlatformConfig.sourceUrl;
+
+  void _applyAccountProgress(Book book, int owner) {
+    final position = PlatformReaderProgressStore.cachedAccountProgress(
+      book.id,
+      owner,
+    );
+    book
+      ..chapterIndex = 0
+      ..pageIndex = 0
+      ..scrollOffset = 0
+      ..readingChapter = position != null && position.chapterId > 0
+          ? PlatformReaderProgressStore.cachedAccountChapter(book.id, owner)
+          : '';
+  }
+
+  /// Reading history is stored separately from shelf membership.
   void updReadBookProcess(UpdateBookProcess progress) {
+    final owner = _owner;
+    if (_loadedOwner != null && !shelfLoaded) return;
     for (final book in shelf) {
       if (book.id != progress.bookId) continue;
-      book.chapterIndex = progress.cur;
-      book.pageIndex = progress.index;
-      if (progress.chapterName.isNotEmpty) {
-        book.readingChapter = progress.chapterName;
+      if (_usesAccountProgress(book, owner)) {
+        _applyAccountProgress(book, owner);
+      } else {
+        book.chapterIndex = progress.cur;
+        book.pageIndex = progress.index;
+        if (progress.chapterName.isNotEmpty) {
+          book.readingChapter = progress.chapterName;
+        }
       }
       _notify();
       break;

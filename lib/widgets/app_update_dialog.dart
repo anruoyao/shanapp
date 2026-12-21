@@ -7,7 +7,7 @@ import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:ota_update/ota_update.dart';
 
-/// 更新弹窗：书法字标 + 版本信息 + 更新日志 + 整条「立即更新」。
+/// 展示可用版本、更新说明与下载进度。
 class AppUpdateDialog extends StatefulWidget {
   final AppRelease release;
   final String currentVersion;
@@ -25,16 +25,8 @@ class AppUpdateDialog extends StatefulWidget {
 class _AppUpdateDialogState extends State<AppUpdateDialog> {
   bool _isDownloading = false;
   int _downloadProgress = 0;
-  String _statusText = '准备下载…';
+  bool _isInstalling = false;
   StreamSubscription<OtaEvent>? _otaSubscription;
-
-  /// 深色模式下把黑色墨迹反相为白色，保留透明通道。
-  static const List<double> _invertMatrix = <double>[
-    -1, 0, 0, 0, 255,
-    0, -1, 0, 0, 255,
-    0, 0, -1, 0, 255,
-    0, 0, 0, 1, 0,
-  ];
 
   @override
   void dispose() {
@@ -54,7 +46,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     setState(() {
       _isDownloading = true;
       _downloadProgress = 0;
-      _statusText = '正在下载更新包 (0%)…';
+      _isInstalling = false;
     });
 
     try {
@@ -68,8 +60,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                       int.tryParse(event.value ?? '0') ?? _downloadProgress;
                   if (mounted) {
                     setState(() {
-                      _downloadProgress = p;
-                      _statusText = '正在下载更新包 ($p%)…';
+                      _downloadProgress = p.clamp(0, 100);
                     });
                   }
                   break;
@@ -77,7 +68,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                   if (mounted) {
                     setState(() {
                       _downloadProgress = 100;
-                      _statusText = '下载完成，正在打开安装程序…';
+                      _isInstalling = true;
                     });
                   }
                   break;
@@ -113,273 +104,135 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     }
   }
 
-  Widget _brandLogo(bool isDark) {
-    final logo = Image.asset(
-      'images/logo_shsm.png',
-      width: 200,
-      fit: BoxFit.contain,
-    );
-    if (!isDark) return logo;
-    return ColorFiltered(
-      colorFilter: const ColorFilter.matrix(_invertMatrix),
-      child: logo,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final surfaceColor = isDark ? AppColors.surfaceDark : Colors.white;
-    final textColor = isDark ? Colors.white : AppColors.textPrimary;
-    final subTextColor = isDark
-        ? const Color(0xFFA7ADB8)
-        : AppColors.textSecondary;
-    final lineColor = isDark ? AppColors.dividerDark : AppColors.divider;
-    final cardColor = isDark ? const Color(0xFF20242C) : AppColors.fill;
-    final versionColor = isDark ? const Color(0xFF8AB4FF) : AppColors.brand;
-    final changelog = widget.release.changelog.isNotEmpty
-        ? widget.release.changelog
-        : '本次更新包含性能提升与体验优化。';
+    final p = AppPalette.of(context);
+    final accent = theme.bottomNavigationBarTheme.selectedItemColor ?? p.ink;
+    final text = theme.textTheme;
+    final changelog = widget.release.changelog.trim();
 
     return PopScope(
       canPop: !widget.release.forceUpdate,
-      child: Dialog(
-        backgroundColor: surfaceColor,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 30, vertical: 24),
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      child: AlertDialog(
+        backgroundColor: p.sheet,
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        constraints: const BoxConstraints(maxWidth: 360),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        scrollable: true,
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+        title: Row(
           children: [
-            // 品牌头部
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 18),
+            DecoratedBox(
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: isDark
-                      ? const [Color(0xFF232A38), Color(0xFF1A1D24)]
-                      : const [Color(0xFFEEF4FF), Colors.white],
-                ),
+                color: p.fill,
+                borderRadius: BorderRadius.circular(10),
               ),
-              child: Column(
-                children: [
-                  _brandLogo(isDark),
-                  const SizedBox(height: 14),
-                  Text(
-                    '发现新版本',
-                    style: TextStyle(
-                      fontSize: 19,
-                      height: 1.2,
-                      fontWeight: FontWeight.w700,
-                      color: textColor,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.brand.withValues(
-                        alpha: isDark ? 0.22 : 0.08,
-                      ),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '${widget.currentVersion}  →  v${widget.release.versionName}',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.2,
-                        color: versionColor,
-                      ),
-                    ),
-                  ),
-                ],
+              child: SizedBox.square(
+                dimension: 40,
+                child: Icon(Icons.system_update_alt, size: 20, color: accent),
               ),
             ),
-            // 更新日志 + 操作
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 2, 24, 20),
+            const SizedBox(width: 12),
+            Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 3,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: AppColors.brand,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '更新日志',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: textColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cardColor,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: lineColor, width: 0.5),
-                    ),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 176),
-                      child: SingleChildScrollView(
-                        child: Text(
-                          changelog,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.65,
-                            color: subTextColor,
-                          ),
-                        ),
-                      ),
+                  Text(
+                    '发现新版本',
+                    style: text.titleLarge?.copyWith(
+                      color: p.ink,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  if (_isDownloading)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: _downloadProgress / 100.0,
-                            minHeight: 8,
-                            backgroundColor: AppColors.brand.withValues(
-                              alpha: isDark ? 0.2 : 0.1,
-                            ),
-                            valueColor:
-                                const AlwaysStoppedAnimation<Color>(
-                                  AppColors.brand,
-                                ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              _statusText,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: subTextColor,
-                              ),
-                            ),
-                            Text(
-                              '$_downloadProgress%',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: versionColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  else
-                    Container(
-                      height: 48,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF3B82F6), AppColors.brand],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.brand.withValues(alpha: 0.26),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: _startOtaDownload,
-                          child: const Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.system_update_alt_rounded,
-                                  size: 18,
-                                  color: Colors.white,
-                                ),
-                                SizedBox(width: 7),
-                                Text(
-                                  '立即更新',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.3,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (!widget.release.forceUpdate && !_isDownloading) ...[
-                    const SizedBox(height: 12),
-                    Center(
-                      child: TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: TextButton.styleFrom(
-                          foregroundColor: subTextColor,
-                          minimumSize: const Size(64, 32),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
-                          ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(
-                          '稍后再说',
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.2,
-                            color: subTextColor,
-                            decoration: TextDecoration.underline,
-                            decorationColor: subTextColor.withValues(
-                              alpha: 0.5,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  Text(
+                    widget.release.versionName,
+                    style: text.labelLarge?.copyWith(color: accent),
+                  ),
                 ],
               ),
             ),
           ],
         ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '当前版本 ${widget.currentVersion}',
+              style: text.bodySmall?.copyWith(color: p.inkSecondary),
+            ),
+            Divider(height: 22, color: p.hairline),
+            Semantics(
+              header: true,
+              child: Text(
+                '更新说明',
+                style: text.titleSmall?.copyWith(
+                  color: p.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              changelog.isEmpty ? '暂无更新说明。' : changelog,
+              style: text.bodyMedium?.copyWith(
+                color: p.inkSecondary,
+                height: 1.55,
+              ),
+            ),
+          ],
+        ),
+        actions: _isDownloading
+            ? [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 8,
+                  children: [
+                    LinearProgressIndicator(
+                      value: _downloadProgress / 100,
+                      minHeight: 4,
+                      borderRadius: BorderRadius.circular(2),
+                      backgroundColor: p.fillStrong,
+                      color: accent,
+                      semanticsLabel: '更新下载进度',
+                    ),
+                    Semantics(
+                      liveRegion: _isInstalling,
+                      child: Text(
+                        _isInstalling
+                            ? '下载完成，正在打开安装程序…'
+                            : '正在下载更新包… $_downloadProgress%',
+                        style: text.bodySmall?.copyWith(color: p.inkSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+              ]
+            : [
+                if (!widget.release.forceUpdate)
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: TextButton.styleFrom(
+                      foregroundColor: p.inkSecondary,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    child: const Text('稍后再说'),
+                  ),
+                FilledButton(
+                  onPressed: _startOtaDownload,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: p.cta,
+                    foregroundColor: p.onCta,
+                    minimumSize: const Size(44, 44),
+                  ),
+                  child: const Text('立即更新'),
+                ),
+              ],
       ),
     );
   }

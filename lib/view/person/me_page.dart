@@ -15,8 +15,11 @@ import 'package:book/service/app_update_service.dart';
 import 'package:book/service/tel_and_sms_service.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/category_page.dart';
+import 'package:book/view/person/author_center_page.dart';
 import 'package:book/view/person/info_page.dart';
 import 'package:book/view/person/profile_page.dart';
+import 'package:book/view/person/recharge_page.dart';
+import 'package:book/view/person/rewards_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/cupertino.dart';
@@ -64,9 +67,11 @@ class Me extends ConsumerWidget {
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.doc_text,
-                  label: '作品管理',
+                  label: '作者中心',
                   tint: const Color(0xFF91A36A),
-                  onTap: () => _notice('作品管理暂未开放，敬请期待'),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const AuthorCenterPage()),
+                  ),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.book,
@@ -95,13 +100,13 @@ class Me extends ConsumerWidget {
                   icon: CupertinoIcons.creditcard,
                   label: '钱包',
                   tint: const Color(0xFFFFA135),
-                  onTap: () => _openWallet(context, ref, p),
+                  onTap: () => _openRewards(context),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.money_yen,
                   label: '充值中心',
                   tint: const Color(0xFFF88B72),
-                  onTap: () => _notice('书币充值暂未开放，当前不会发起支付'),
+                  onTap: () => _openRecharge(context),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.star_circle,
@@ -111,9 +116,9 @@ class Me extends ConsumerWidget {
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.calendar_today,
-                  label: '任务',
+                  label: '签到领积分',
                   tint: const Color(0xFFF7CA4C),
-                  onTap: () => _openCheckin(context, p),
+                  onTap: () => _openRewards(context, title: '签到与兑换'),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.bell,
@@ -140,247 +145,30 @@ class Me extends ConsumerWidget {
 
   void _goShelf() => eventBus.fire(NavEvent(1));
 
+  void _openRecharge(BuildContext context) {
+    if (!PlatformSession.isLoggedIn) {
+      Routes.navigateTo(context, Routes.login);
+      return;
+    }
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const RechargePage()));
+  }
+
   void _openProfile(BuildContext context) {
     if (!PlatformSession.isLoggedIn) {
       Routes.navigateTo(context, Routes.login);
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProfilePage()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
   }
 
-  // ---------------------------------------------------------------------------
-  // 钱包 / 签到 / 设置弹层（对应 WAP reader-panels）
-  // ---------------------------------------------------------------------------
-
-  void _openWallet(BuildContext context, WidgetRef ref, AppPalette p) {
-    final user = PlatformSession.user;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.sheet,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '钱包',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: p.ink,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                decoration: BoxDecoration(
-                  color: p.fill,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      '我的书币',
-                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '—',
-                      style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w600,
-                        color: p.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '书币服务暂未开放',
-                      style: TextStyle(fontSize: 10.5, color: p.inkTertiary),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Text(
-                          '${user?.score ?? 0}',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                            color: p.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '现有积分',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: p.inkSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(width: 0.5, height: 26, color: p.hairline),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Text(
-                          '${user?.jinbi ?? 0}',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                            color: p.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '现有金币',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: p.inkSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: p.fill,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _ticketLabel(p, '月票'),
-                    _ticketLabel(p, '推荐票'),
-                    _ticketLabel(p, '催更票'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              _primaryButton(
-                p,
-                text: '充值书币 · 暂未开放',
-                onTap: () => _notice('书币充值暂未开放，当前不会发起支付'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _ticketLabel(AppPalette p, String label) {
-    return Row(
-      children: [
-        Text(label, style: TextStyle(fontSize: 12, color: p.inkSecondary)),
-        const SizedBox(width: 4),
-        Text('—', style: TextStyle(fontSize: 12, color: p.ink)),
-      ],
-    );
-  }
-
-  void _openCheckin(BuildContext context, AppPalette p) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.sheet,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '任务',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: p.ink,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Icon(
-                CupertinoIcons.calendar_today,
-                size: 34,
-                color: p.gold,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '每天签到，积攒阅读好礼',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  color: p.ink,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '每日签到可得 50 积分',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: p.inkSecondary),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  for (final day in const ['一', '二', '三', '四', '五', '六', '日'])
-                    Column(
-                      children: [
-                        Text(
-                          '周$day',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: p.inkTertiary,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Icon(
-                          CupertinoIcons.gift,
-                          size: 17,
-                          color: p.gold,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '+50',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: p.inkSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              _primaryButton(
-                p,
-                text: '签到领积分 · 敬请期待',
-                onTap: () => _notice('签到暂未开放，开放后每日签到可得 50 积分'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  void _openRewards(BuildContext context, {String title = '钱包'}) {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => RewardsPage(title: title)));
   }
 
   void _openSettings(BuildContext context, WidgetRef ref, AppPalette p) {
@@ -455,8 +243,9 @@ class Me extends ConsumerWidget {
                           '意见反馈',
                           onTap: () {
                             Navigator.of(sheetContext).pop();
-                            locator<TelAndSmsService>()
-                                .sendEmail('leetomlee123@gmail.com');
+                            locator<TelAndSmsService>().sendEmail(
+                              'leetomlee123@gmail.com',
+                            );
                           },
                         ),
                         _settingRow(
@@ -547,34 +336,6 @@ class Me extends ConsumerWidget {
     );
   }
 
-  Widget _primaryButton(
-    AppPalette p, {
-    required String text,
-    required VoidCallback onTap,
-  }) {
-    return Pressable(
-      onTap: onTap,
-      scale: 0.98,
-      haptic: false,
-      child: Container(
-        height: 44,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: p.cta,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: p.onCta,
-          ),
-        ),
-      ),
-    );
-  }
-
   // ---------------------------------------------------------------------------
   // Dialogs
   // ---------------------------------------------------------------------------
@@ -652,9 +413,9 @@ class _IdentityRow extends StatelessWidget {
           Routes.navigateTo(context, Routes.login);
           return;
         }
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const ProfilePage()),
-        );
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
       },
       child: Container(
         constraints: const BoxConstraints(minHeight: 112),
@@ -671,10 +432,7 @@ class _IdentityRow extends StatelessWidget {
                       login ? (user?.displayName ?? '书友') : '登录 / 注册',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18,
-                        color: p.ink,
-                      ),
+                      style: TextStyle(fontSize: 18, color: p.ink),
                     ),
                   ),
                   const SizedBox(width: 7),
@@ -688,9 +446,7 @@ class _IdentityRow extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      login
-                          ? (group.isEmpty ? '普通书友' : group)
-                          : '未登录',
+                      login ? (group.isEmpty ? '普通书友' : group) : '未登录',
                       style: TextStyle(
                         fontSize: 10,
                         color: p.dark ? p.inkSecondary : Colors.white,
@@ -716,10 +472,7 @@ class _IdentityRow extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: p.fill,
-      ),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: p.fill),
       clipBehavior: Clip.antiAlias,
       child: url.isNotEmpty
           ? Image.network(
@@ -828,10 +581,7 @@ class _MenuCell extends StatelessWidget {
             const SizedBox(height: 7),
             Text(
               entry.label,
-              style: TextStyle(
-                fontSize: 13,
-                color: palette.ink,
-              ),
+              style: TextStyle(fontSize: 13, color: palette.ink),
             ),
           ],
         ),
@@ -868,19 +618,9 @@ class _RecentSection extends StatelessWidget {
             height: 46,
             child: Row(
               children: [
-                Icon(
-                  CupertinoIcons.time,
-                  size: 17,
-                  color: p.gold,
-                ),
+                Icon(CupertinoIcons.time, size: 17, color: p.gold),
                 const SizedBox(width: 7),
-                Text(
-                  '浏览记录',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: p.ink,
-                  ),
-                ),
+                Text('浏览记录', style: TextStyle(fontSize: 13, color: p.ink)),
                 const Spacer(),
                 Icon(
                   CupertinoIcons.chevron_right,
@@ -951,11 +691,7 @@ class _RecentSection extends StatelessWidget {
       alignment: Alignment.center,
       child: Column(
         children: [
-          Icon(
-            CupertinoIcons.time,
-            size: 30,
-            color: p.inkTertiary,
-          ),
+          Icon(CupertinoIcons.time, size: 30, color: p.inkTertiary),
           const SizedBox(height: 8),
           Text(
             '还没有浏览记录',

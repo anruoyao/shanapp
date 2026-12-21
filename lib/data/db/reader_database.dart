@@ -12,7 +12,7 @@ class ReaderDatabase {
   ReaderDatabase._();
   static final ReaderDatabase instance = ReaderDatabase._();
 
-  static const int version = 3;
+  static const int version = 5;
   static const String fileName = 'reader.db';
 
   Future<Database>? _opening;
@@ -71,6 +71,29 @@ FROM books
         ],
       );
     }
+    if (oldVersion < 4) {
+      await db.execute(
+        "ALTER TABLE books ADD COLUMN status TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (oldVersion < 5) {
+      // Old platform caches contain bodies/layouts without access provenance.
+      // Retain the catalog and reading position, but discard those bodies.
+      await db.rawUpdate(
+        '''
+UPDATE chapters SET body='', has_body=0, content_len=0,
+  pages_json=NULL, layout_fp=NULL, pages_cached_at=0
+WHERE source_url=? OR book_id IN (SELECT id FROM books WHERE source_url=?)
+  OR substr(book_id, 1, ?) = ?
+''',
+        [
+          PlatformConfig.sourceUrl,
+          PlatformConfig.sourceUrl,
+          PlatformConfig.bookIdPrefix.length,
+          PlatformConfig.bookIdPrefix,
+        ],
+      );
+    }
   }
 
   static Future<void> _createShelf(Database db) async {
@@ -95,6 +118,7 @@ CREATE TABLE books (
   author TEXT NOT NULL DEFAULT '',
   cover_url TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   source_url TEXT NOT NULL DEFAULT '',
   book_url TEXT NOT NULL DEFAULT '',

@@ -80,6 +80,44 @@ void main() {
     });
   });
 
+  test('raw anchors map through source whitespace, UTF-16 and layout changes',
+      () async {
+    final ReadingController c = await ready(FakeBookSource());
+    final String first = 'first ${'🐉 line ' * 90}';
+    final String second = 'second ${'🐉 line ' * 120}';
+    final String body = '\r\n   $first  \r\n  \r\n　$second   ';
+    c.replaceChapterBody(0, body);
+    c.updateViewport(viewport, TextScaler.noScaling);
+    for (int i = 1; i < c.pages.length; i++) {
+      c.goToPage(i);
+      final ReaderBlock block = c.pages[i].first;
+      final String paragraph = block.paragraphIndex == 0 ? first : second;
+      final int indent = c.config.firstLineIndent;
+      final int start = block.splitParagraphOffset;
+      expect(c.position.charOffset,
+          body.indexOf(paragraph) + (start < indent ? 0 : start - indent));
+      expect(c.charOffset, c.startOffsetOfPage(i));
+    }
+
+    final int anchor = body.indexOf('🐉', body.indexOf(second));
+    c.goToPosition(ReadingPosition(chapterIndex: 0, charOffset: anchor + 1));
+    c.updateViewport(viewport, TextScaler.noScaling);
+    expect(c.position.charOffset, anchor, reason: 'snap off a split surrogate');
+    final int oldIndent = c.config.firstLineIndent;
+    addTearDown(() => c.config.setFirstLineIndent(oldIndent));
+    c.config.setFirstLineIndent(4);
+    c.updateViewport(const Size(290, 380), TextScaler.noScaling);
+    expect(c.position.charOffset, anchor);
+    final int rendered = c.offsetsOf(0)!.toRendered(anchor);
+    expect(c.pageIndex, c.pageIndexForOffset(rendered));
+
+    c.goToPosition(ReadingPosition(
+        chapterIndex: 0, charOffset: rendered, isLegacyOffset: true));
+    c.updateViewport(viewport, TextScaler.noScaling);
+    expect(c.position.charOffset, anchor);
+    expect(c.position.isLegacyOffset, isFalse);
+  });
+
   group('startOffsetOfPageIn（前缀和）', () {
     test('首页偏移为 0，逐页递增', () async {
       final ReadingController c = await ready(FakeBookSource());

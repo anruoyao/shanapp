@@ -7,6 +7,20 @@ void main() {
       expect(const ReadingPosition(chapterIndex: 3).charOffset, 0);
     });
 
+    test('missing coordinate metadata identifies a legacy offset', () {
+      final ReadingPosition saved = ReadingPosition.fromJson(<String, dynamic>{
+        'chapterIndex': 2,
+        'charOffset': 17,
+      });
+      expect(saved.isLegacyOffset, isTrue);
+      expect(ReadingPosition.fromJson(saved.toJson()).isLegacyOffset, isTrue);
+      const ReadingPosition title =
+          ReadingPosition(chapterIndex: 0, isTitlePage: true);
+      final ReadingPosition restored = ReadingPosition.fromJson(title.toJson());
+      expect(restored.isLegacyOffset, isFalse);
+      expect(restored.isTitlePage, isTrue);
+    });
+
     test('toJson / fromJson 往返后字段不变', () {
       const ReadingPosition pos =
           ReadingPosition(chapterIndex: 7, charOffset: 250);

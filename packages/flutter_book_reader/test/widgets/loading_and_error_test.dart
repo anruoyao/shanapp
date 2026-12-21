@@ -54,6 +54,79 @@ void main() {
     expect(find.textContaining('第 1 章第 1 段'), findsWidgets);
   });
 
+  for (final FlipType flipType in FlipType.values) {
+    group('chapterErrorBuilder (${flipType.name})', () {
+      const int chapterIndex = 1;
+
+      testWidgets('收到原始错误，点击自定义重试后显示同一章正文', (WidgetTester tester) async {
+        final source = _ChapterErrorSource(chapterIndex);
+        final config = ReaderConfig()..setFlipType(flipType);
+        addTearDown(config.dispose);
+        Object? receivedError;
+        const String retryLabel = '重新加载本章';
+
+        await tester.pumpWidget(MaterialApp(
+          home: BookReader(
+            source: source,
+            config: config,
+            startChapter: chapterIndex,
+            labels: ReaderLabels.chinese,
+            chapterErrorBuilder: (context, theme, error, retry) {
+              receivedError = error;
+              return Center(
+                child: TextButton(
+                  onPressed: retry,
+                  child: const Text(retryLabel),
+                ),
+              );
+            },
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(receivedError, same(source.error));
+        expect(find.text(retryLabel), findsOneWidget);
+        expect(find.text(ReaderLabels.chinese.loadFailed), findsNothing);
+        expect(source.requests.where((index) => index == chapterIndex),
+            hasLength(1));
+
+        source.failing.remove(chapterIndex);
+        await tester.tap(find.text(retryLabel));
+        await tester.pumpAndSettle();
+
+        expect(source.requests.where((index) => index == chapterIndex),
+            hasLength(2));
+        expect(find.text(retryLabel), findsNothing);
+        expect(find.textContaining('第 2 章第 1 段'), findsWidgets);
+      });
+
+      testWidgets('返回 null 时显示默认错误文案和重试按钮', (WidgetTester tester) async {
+        final source = _ChapterErrorSource(chapterIndex);
+        final config = ReaderConfig()..setFlipType(flipType);
+        addTearDown(config.dispose);
+        Object? receivedError;
+
+        await tester.pumpWidget(MaterialApp(
+          home: BookReader(
+            source: source,
+            config: config,
+            startChapter: chapterIndex,
+            labels: ReaderLabels.chinese,
+            chapterErrorBuilder: (context, theme, error, retry) {
+              receivedError = error;
+              return null;
+            },
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(receivedError, same(source.error));
+        expect(find.text(ReaderLabels.chinese.loadFailed), findsOneWidget);
+        expect(find.text(ReaderLabels.chinese.retry), findsOneWidget);
+      });
+    });
+  }
+
   testWidgets('书籍清单加载失败时也呈现为可重试界面', (WidgetTester tester) async {
     await tester.pumpWidget(MaterialApp(
       home: BookReader(
@@ -77,6 +150,23 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.textContaining('第 1 章第 1 段'), findsWidgets, reason: '当前章正常显示');
   });
+}
+
+class _ChapterErrorSource extends FakeBookSource {
+  _ChapterErrorSource(int chapterIndex)
+      : super(chapters: 3, paragraphsPerChapter: 1) {
+    failing.add(chapterIndex);
+  }
+
+  final Object error = StateError('章节加载失败');
+  final List<int> requests = <int>[];
+
+  @override
+  Future<String> loadChapterBody(int index) async {
+    requests.add(index);
+    if (failing.contains(index)) throw error;
+    return super.loadChapterBody(index);
+  }
 }
 
 /// 清单加载即失败的数据源（验证入口 Widget 的错误态）。

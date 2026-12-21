@@ -11,6 +11,7 @@ import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/category_page.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
+import 'package:book/view/book/platform_rank_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/cupertino.dart';
@@ -18,7 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:remixicon/remixicon.dart';
 
-/// 首页（书城）：对齐 WAP 的「logo / 频道搜索 / 轮播 / 快捷入口 / 白色分区」。
+/// 书城首页：分频道发现作品、榜单、分类与最近更新。
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key, this.active = true});
 
@@ -145,32 +146,29 @@ class _HomeHeader extends StatelessWidget {
                   haptic: false,
                   onTap: onSearch,
                   child: Container(
-                    height: 34,
-                    padding: const EdgeInsets.only(left: 12),
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       color: p.fill,
-                      borderRadius: BorderRadius.circular(17),
+                      borderRadius: BorderRadius.circular(21),
                     ),
                     child: Row(
                       children: [
+                        Icon(
+                          CupertinoIcons.search,
+                          size: 17,
+                          color: p.inkSecondary,
+                        ),
+                        const SizedBox(width: 7),
                         Expanded(
                           child: Text(
-                            '搜索：书名/作者',
+                            '搜索书名、作者',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 13,
-                              color: p.inkTertiary,
+                              color: p.inkSecondary,
                             ),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 36,
-                          height: 34,
-                          child: Icon(
-                            CupertinoIcons.search,
-                            size: 17,
-                            color: p.inkSecondary,
                           ),
                         ),
                       ],
@@ -186,56 +184,61 @@ class _HomeHeader extends StatelessWidget {
   }
 }
 
-/// WAP 首页的男频 / 女频胶囊。
-class _ChannelSwitch extends ConsumerWidget {
+class _ChannelSwitch extends StatelessWidget {
   const _ChannelSwitch({required this.model, required this.palette});
 
   final HomeModel model;
   final AppPalette palette;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = palette;
-    Widget item(String label, String value) {
-      final active = model.channel == value;
-      return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => ref.read(homeModelProvider).switchChannel(value),
-          child: Container(
-            height: 34,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: active ? p.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active
-                    ? Colors.white
-                    : (p.dark ? p.inkSecondary : const Color(0xFF244267)),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selectedColor =
+        theme.bottomNavigationBarTheme.selectedItemColor ?? palette.ink;
+    final labelStyle = theme.textTheme.titleSmall;
+
+    Widget tab(String label, String value) {
+      final selected = model.channel == value;
+      return MergeSemantics(
+        child: Semantics(
+          selected: selected,
+          inMutuallyExclusiveGroup: true,
+          child: TextButton(
+            onPressed: () => unawaited(model.switchChannel(value)),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              visualDensity: VisualDensity.standard,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: selected ? selectedColor : palette.inkSecondary,
+              overlayColor: selectedColor,
+              textStyle: labelStyle?.copyWith(
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: [
+                Text(label),
+                Container(
+                  width: 12,
+                  height: 2,
+                  decoration: BoxDecoration(
+                    color: selected ? selectedColor : Colors.transparent,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    return Container(
-      width: 96,
-      height: 34,
-      padding: const EdgeInsets.all(1),
-      decoration: BoxDecoration(
-        color: p.dark ? p.fill : const Color(0xFFEAF2FF),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: p.dark ? p.hairline : const Color(0xFFC8D8EE),
-        ),
-      ),
-      child: Row(children: [item('男频', 'boy'), item('女频', 'girl')]),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [tab('男频', 'boy'), tab('女频', 'girl')],
     );
   }
 }
@@ -453,6 +456,7 @@ class _HomeBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
     return ListView(
+      key: PageStorageKey('store-${home.channel}'),
       controller: controller,
       physics: const AlwaysScrollableScrollPhysics(
         parent: BouncingScrollPhysics(),
@@ -461,14 +465,16 @@ class _HomeBody extends StatelessWidget {
       children: [
         if (home.banners.isNotEmpty)
           _BannerCarousel(
-            key: ValueKey(home.banners.length),
+            key: ValueKey((home.channel, home.banners.length)),
             books: home.banners,
+            active: active,
           ),
         _QuickNav(channel: home.channel),
         _CoverShelfSection(
           title: '畅销精品',
-          action: '更多',
-          onAction: () => _openDirectory(context, home.channel),
+          action: '畅销榜',
+          onAction: () =>
+              openRankPage(context, 'sale', '畅销榜', channel: home.channel),
           books: home.bestsellers,
           caption: (book) => book.author,
         ),
@@ -494,7 +500,12 @@ class _HomeBody extends StatelessWidget {
             layout: layout,
           ),
         if (home.categoryBooks.isNotEmpty)
-          _CategoryFeatureSection(shelves: home.categoryBooks),
+          _CategoryFeatureSection(
+            shelves: home.categoryBooks,
+            channel: home.channel,
+          ),
+        _RankShortcuts(channel: home.channel),
+        _LatestUpdates(books: home.latest, channel: home.channel),
         _CoverShelfSection(
           title: '新书速递',
           action: '更多',
@@ -509,14 +520,6 @@ class _HomeBody extends StatelessWidget {
           books: home.newBooks,
           caption: (book) => book.author,
           emptyLabel: '暂无已签约新书',
-        ),
-        _CoverShelfSection(
-          title: '最近更新',
-          action: '更多',
-          onAction: () =>
-              openRankPage(context, 'update', '更新榜', channel: home.channel),
-          books: home.latest,
-          caption: (book) => _shortTime(book.updateTime),
         ),
         const _Footer(),
         Center(
@@ -536,9 +539,10 @@ class _HomeBody extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _BannerCarousel extends StatefulWidget {
-  const _BannerCarousel({required this.books, super.key});
+  const _BannerCarousel({required this.books, required this.active, super.key});
 
   final List<PlatformBook> books;
+  final bool active;
 
   @override
   State<_BannerCarousel> createState() => _BannerCarouselState();
@@ -550,14 +554,24 @@ class _BannerCarouselState extends State<_BannerCarousel> {
   int _index = 0;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _startAutoPlay();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BannerCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active != oldWidget.active) _startAutoPlay();
   }
 
   void _startAutoPlay() {
     _timer?.cancel();
-    if (widget.books.length < 2) return;
+    if (!widget.active ||
+        widget.books.length < 2 ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return;
+    }
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!mounted || !_controller.hasClients) return;
       final next = (_index + 1) % widget.books.length;
@@ -581,10 +595,19 @@ class _BannerCarouselState extends State<_BannerCarousel> {
     final p = AppPalette.of(context);
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
-      height: 172,
+      height: math.max(
+        188.0,
+        188 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 5,
+      ),
       decoration: BoxDecoration(
-        color: p.dark ? p.fill : const Color(0xFFF5F6F8),
-        borderRadius: BorderRadius.circular(14),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: p.dark
+              ? [const Color(0xFF35262A), p.fill]
+              : [const Color(0xFFFFF1E4), const Color(0xFFFBE9E8)],
+        ),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.cardBorder),
       ),
       clipBehavior: Clip.antiAlias,
@@ -611,20 +634,23 @@ class _BannerCarouselState extends State<_BannerCarousel> {
                         duration: const Duration(milliseconds: 320),
                         curve: Curves.easeOutCubic,
                       ),
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        alignment: Alignment.center,
+                      child: Semantics(
+                        label: '第${i + 1}条推荐',
+                        selected: i == _index,
+                        button: true,
                         child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: i == _index
-                                ? (p.dark
-                                      ? const Color(0xFFD5D9E2)
-                                      : const Color(0xFF41485D))
-                                : const Color(0xFFC5C6C8),
-                            shape: BoxShape.circle,
+                          width: 22,
+                          height: 22,
+                          alignment: Alignment.center,
+                          child: Container(
+                            width: i == _index ? 16 : 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: i == _index
+                                  ? p.sectionAccent
+                                  : p.inkSecondary.withValues(alpha: 0.32),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
                           ),
                         ),
                       ),
@@ -654,78 +680,86 @@ class _BannerSlide extends StatelessWidget {
     final summary = book.description.trim().isEmpty
         ? '暂无简介'
         : book.description.trim();
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return Pressable(
+      haptic: false,
+      scale: 0.99,
       onTap: () => openPlatformBookDetail(context, book.id),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final coverWidth = (constraints.maxWidth * 0.27).clamp(86.0, 108.0);
-          final textLeft = coverWidth + 16;
-          return Stack(
-            children: [
-              Positioned(
-                left: 16,
-                top: 12,
-                bottom: 14,
-                width: coverWidth,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: p.fillStrong,
-                    boxShadow: p.coverShadow,
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: PicWidget(
-                    book.cover,
-                    width: coverWidth,
-                    height: constraints.maxHeight - 26,
-                  ),
-                ),
-              ),
-              Positioned(
-                left: textLeft,
-                right: 10,
-                top: 12,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      book.title.isEmpty ? '未知书名' : book.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18,
-                        height: 1.3,
-                        fontWeight: FontWeight.w600,
-                        color: p.ink,
-                      ),
+          final coverWidth = (constraints.maxWidth * 0.27).clamp(74.0, 108.0);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+            child: Row(
+              children: [
+                Container(
+                  decoration: BoxDecoration(boxShadow: p.coverShadow),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(7),
+                    child: PicWidget(
+                      book.cover,
+                      width: coverWidth,
+                      height: coverWidth / 0.75,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      byline.isEmpty ? '山海书盟精选' : byline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
-                    ),
-                  ],
-                ),
-              ),
-              Positioned(
-                left: textLeft,
-                right: 12,
-                bottom: 20,
-                height: 64,
-                child: Text(
-                  summary,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.55,
-                    color: p.inkSecondary,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 13, left: 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: 5,
+                      children: [
+                        Text(
+                          '本期精选',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.sectionAccent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          book.title.isEmpty ? '未知书名' : book.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 19,
+                            height: 1.26,
+                            fontWeight: FontWeight.w700,
+                            color: p.ink,
+                          ),
+                        ),
+                        if (byline.isNotEmpty)
+                          Text(
+                            byline,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.inkSecondary,
+                            ),
+                          ),
+                        Flexible(
+                          child: Text(
+                            summary,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.45,
+                              color: p.inkSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           );
         },
       ),
@@ -846,6 +880,173 @@ class _QuickEntryView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _RankShortcuts extends StatelessWidget {
+  const _RankShortcuts({required this.channel});
+
+  final String channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
+    return _WapSection(
+      title: '书城榜单',
+      action: '全部榜单',
+      onAction: () => openRankPage(context, 'sale', '排行榜', channel: channel),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          spacing: 8,
+          children: [
+            for (final (type, label, icon, tint) in [
+              ('sale', '畅销榜', RemixIcons.fire_line, p.sectionAccent),
+              ('month', '月票榜', RemixIcons.medal_line, p.gold),
+              ('vote', '推荐榜', RemixIcons.thumb_up_line, p.accent),
+            ])
+              Expanded(
+                child: Material(
+                  color: tint.withValues(alpha: p.dark ? 0.13 : 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () =>
+                        openRankPage(context, type, label, channel: channel),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 13,
+                        horizontal: 4,
+                      ),
+                      child: Column(
+                        spacing: 6,
+                        children: [
+                          Icon(icon, color: tint, size: 22),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: p.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LatestUpdates extends StatelessWidget {
+  const _LatestUpdates({required this.books, required this.channel});
+
+  final List<PlatformBook> books;
+  final String channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
+    return _WapSection(
+      title: '最近更新',
+      action: '更新榜',
+      onAction: () => openRankPage(context, 'update', '更新榜', channel: channel),
+      child: books.isEmpty
+          ? const _EmptyShelf(label: '暂无更新作品')
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                children: [
+                  for (final (index, book) in books.take(5).indexed) ...[
+                    if (index > 0) Divider(height: 1, color: p.hairline),
+                    Material(
+                      color: p.sheet,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => openPlatformBookDetail(context, book.id),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            spacing: 10,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: PicWidget(
+                                  book.cover,
+                                  width: 36,
+                                  height: 48,
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 4,
+                                  children: [
+                                    Text(
+                                      book.title.trim().isEmpty
+                                          ? '未知书名'
+                                          : book.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: p.ink,
+                                      ),
+                                    ),
+                                    Text(
+                                      [book.author, book.category]
+                                          .where(
+                                            (value) => value.trim().isNotEmpty,
+                                          )
+                                          .join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: p.inkSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (book.updateTime.trim().isNotEmpty)
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 90,
+                                  ),
+                                  child: Text(
+                                    _shortTime(book.updateTime),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: p.inkSecondary,
+                                    ),
+                                  ),
+                                ),
+                              Icon(
+                                CupertinoIcons.chevron_right,
+                                size: 12,
+                                color: p.inkTertiary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
     );
   }
 }
@@ -1038,9 +1239,10 @@ class _CoverTile extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _CategoryFeatureSection extends StatefulWidget {
-  const _CategoryFeatureSection({required this.shelves});
+  const _CategoryFeatureSection({required this.shelves, required this.channel});
 
   final List<PlatformCategoryShelf> shelves;
+  final String channel;
 
   @override
   State<_CategoryFeatureSection> createState() =>
@@ -1064,6 +1266,8 @@ class _CategoryFeatureSectionState extends State<_CategoryFeatureSection> {
     final rest = shelf.books.skip(2).toList();
     return _WapSection(
       title: '分类强推',
+      action: '全部分类',
+      onAction: () => _openDirectory(context, widget.channel),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2085,18 +2289,12 @@ void openRankPage(
 }) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => PlatformBookListPage(
+      builder: (_) => PlatformRankPage(
         title: title,
-        showRank: true,
-        loadPage: (page) async {
-          final list = await PlatformApi.instance.rank(
-            type: type,
-            period: period,
-            channel: channel,
-            signedOnly: signedOnly,
-          );
-          return PlatformBookPage(list: list, page: 1, pages: 1);
-        },
+        initialType: type,
+        initialPeriod: period,
+        channel: channel,
+        signedOnly: signedOnly,
       ),
     ),
   );

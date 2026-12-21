@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:book/common/app_colors.dart';
@@ -8,22 +9,28 @@ import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
+import 'package:book/reader/reader_preferences.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_book_reader/flutter_book_reader.dart' show Bookmark;
 import 'package:remixicon/remixicon.dart';
 
-/// 章节列表：沿用 WAP 目录页的扁平白底信息流 —— 红色标题条、章节列表、
-/// hairline 分隔与「倒序 / 正序」切换；在此基础上补充章节搜索、网格 / 列表
-/// 视图切换、当前阅读章节高亮与一键定位。
+typedef _ChapterItem = ({int index, PlatformChapter chapter});
+
+enum _CatalogTab { catalog, latest, history, bookmarks }
+
+/// 章节目录、最近更新、阅读位置与本机书签。
 class ChapterListPage extends StatefulWidget {
-  const ChapterListPage(this.info, {super.key});
+  const ChapterListPage(this.info, {super.key, this.api});
 
   final BookInfo info;
+  final PlatformApi? api;
 
   @override
   State<ChapterListPage> createState() => _ChapterListPageState();
@@ -31,23 +38,27 @@ class ChapterListPage extends StatefulWidget {
 
 class _ChapterListPageState extends State<ChapterListPage> {
   static const int _columns = 3;
-  static const double _gridRowExtent = 44;
-  static const double _listRowExtent = 52;
+  static const _bookmarkStore = LocalReaderBookmarkStore();
 
   final _scroll = ScrollController();
   final _search = TextEditingController();
-  final _headerKey = GlobalKey();
-  final _currentKey = GlobalKey();
 
   late final Book _book = widget.info.toBook();
 
   List<PlatformChapter> _chapters = const [];
+  List<_ChapterItem> _latest = const [];
+  List<Bookmark> _bookmarks = const [];
+  _CatalogTab _tab = _CatalogTab.catalog;
   bool _loading = true;
+  bool _progressLoading = true;
+  bool _openingReader = false;
   String? _error;
   bool _descending = false;
   bool _grid = false;
   String _query = '';
   int _currentIndex = -1;
+  int _catalogGeneration = 0;
+  int _bookmarksGeneration = 0;
 
   @override
   void initState() {
@@ -57,72 +68,167 @@ class _ChapterListPageState extends State<ChapterListPage> {
       if (value == _query) return;
       setState(() => _query = value);
     });
-    _load();
+    PlatformSession.changes.addListener(_onAccountChanged);
+    unawaited(_load());
+    unawaited(_loadBookmarks());
   }
 
   @override
   void dispose() {
+    PlatformSession.changes.removeListener(_onAccountChanged);
     _scroll.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  void _onAccountChanged() {
     setState(() {
-      _loading = true;
-      _error = null;
+      _currentIndex = -1;
+      _progressLoading = true;
     });
+    unawaited(_load());
+  }
+
+  Future<void> _load({bool showLoading = true}) async {
+    final generation = ++_catalogGeneration;
+    final account = PlatformSession.account;
+    final revision = PlatformSession.revision;
+    bool isCurrent() =>
+        mounted &&
+        generation == _catalogGeneration &&
+        revision == PlatformSession.revision &&
+        account == PlatformSession.account;
+
+    // A background refresh can supersede an in-flight foreground load.
+    final canKeepCatalog = !showLoading && !_loading && _error == null;
+    if (showLoading) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     final bookId = PlatformConfig.bookIdOf(
       _book.bookUrl.trim().isNotEmpty ? _book.bookUrl : _book.id,
     );
-    if (bookId == null) {
+    if (bookId == null || bookId <= 0) {
       setState(() {
         _error = '平台书籍缺少有效 ID';
         _loading = false;
+        _progressLoading = false;
       });
       return;
     }
     try {
-      final chapters = await PlatformApi.instance.allChapters(bookId);
-      final current = await _resolveCurrentIndex(chapters);
-      if (!mounted) return;
+      final chapters = await (widget.api ?? PlatformApi.instance).allChapters(
+        bookId,
+      );
+      if (!isCurrent()) return;
+      final latest =
+          <({DateTime? date, _ChapterItem item})>[
+            for (final (index, chapter) in chapters.indexed)
+              (
+                date: DateTime.tryParse(chapter.updateTime.trim()),
+                item: (index: index, chapter: chapter),
+              ),
+          ]..sort((a, b) {
+            final aDate = a.date;
+            final bDate = b.date;
+            if (aDate != null && bDate != null) {
+              final dateOrder = bDate.compareTo(aDate);
+              if (dateOrder != 0) return dateOrder;
+            } else if (aDate != null || bDate != null) {
+              return aDate != null ? -1 : 1;
+            }
+            return b.item.index.compareTo(a.item.index);
+          });
       setState(() {
+        final readingId = _currentIndex >= 0 && _currentIndex < _chapters.length
+            ? _chapters[_currentIndex].id
+            : null;
         _chapters = chapters;
+        _latest = latest.take(12).map((entry) => entry.item).toList();
+        _currentIndex = readingId == null
+            ? -1
+            : chapters.indexWhere((chapter) => chapter.id == readingId);
+        _error = null;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (!isCurrent()) return;
+      if (!canKeepCatalog) {
+        setState(() {
+          _error = e is PlatformApiException ? e.message : '获取目录失败：$e';
+          _loading = false;
+          _progressLoading = false;
+        });
+        return;
+      }
+    }
+    if (isCurrent()) {
+      await _refreshCurrentIndex(account, isCurrent);
+    }
+  }
+
+  Future<void> _refreshCurrentIndex(
+    PlatformAccount? account,
+    bool Function() isCurrent,
+  ) async {
+    final chapters = _chapters;
+    var current = -1;
+    try {
+      current = await _resolveCurrentIndex(chapters, account);
+    } on Object {
+      // A progress lookup must not prevent opening the catalog.
+    }
+    if (isCurrent()) {
+      setState(() {
         _currentIndex = current;
-        _loading = false;
-      });
-    } on PlatformApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.message;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '获取目录失败：$e';
-        _loading = false;
+        _progressLoading = false;
       });
     }
   }
 
+  Future<void> _loadBookmarks() async {
+    final generation = ++_bookmarksGeneration;
+    final bookmarks = await _bookmarkStore.load(_book.id);
+    if (!mounted || generation != _bookmarksGeneration) return;
+    bookmarks.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    setState(() => _bookmarks = bookmarks);
+  }
+
   /// 当前阅读位置对应的章节序号；目录为空或进度失效时返回 -1。
-  Future<int> _resolveCurrentIndex(List<PlatformChapter> chapters) async {
+  Future<int> _resolveCurrentIndex(
+    List<PlatformChapter> chapters,
+    PlatformAccount? account,
+  ) async {
     if (chapters.isEmpty) return -1;
-    var index =
-        (await BookRepository.instance.getById(_book.id))?.chapterIndex ??
-        _book.chapterIndex;
+    if (account != null) {
+      final progress = await PlatformReaderProgressStore.refreshAccountProgress(
+        _book.id,
+        api: widget.api,
+      );
+      if (progress == null || progress.chapterId == 0) return -1;
+      return chapters.indexWhere((chapter) => chapter.id == progress.chapterId);
+    }
+    var index = -1;
+    try {
+      final local = await BookRepository.instance.getById(_book.id) ?? _book;
+      if (local.hasReadingProgress) index = local.chapterIndex;
+    } on Object {
+      // 优先显示仍可读取的本机锚点。
+    }
     try {
       final data = SpUtil.getObject(
         PlatformReaderProgressStore.keyFor(_book.id),
       );
+      if (data?['isTitlePage'] == true) return -1;
       final savedId = data?['chapterId'];
-      if (savedId is String) {
-        final mapped = chapters.indexWhere(
+      if (savedId is String && savedId.isNotEmpty) {
+        return chapters.indexWhere(
           (c) => PlatformConfig.chapterKey(_book.id, c.id) == savedId,
         );
-        if (mapped >= 0) index = mapped;
       }
+      index = (data?['chapterIndex'] as num?)?.toInt() ?? index;
     } on Object {
       // 进度锚点不可用时退回书架记录的章节序号。
     }
@@ -130,9 +236,9 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   /// 过滤 + 排序后的可见章节，保留其在完整目录中的序号（阅读页章节索引）。
-  List<({int index, PlatformChapter chapter})> get _visible {
+  List<_ChapterItem> get _visible {
     final query = _query.toLowerCase();
-    final items = <({int index, PlatformChapter chapter})>[
+    final items = <_ChapterItem>[
       for (var i = 0; i < _chapters.length; i++)
         if (query.isEmpty || _chapters[i].title.toLowerCase().contains(query))
           (index: i, chapter: _chapters[i]),
@@ -140,44 +246,48 @@ class _ChapterListPageState extends State<ChapterListPage> {
     return _descending ? items.reversed.toList() : items;
   }
 
-  Future<void> _openChapter(int index) async {
-    final book = await BookRepository.instance.getById(_book.id) ?? _book;
+  Future<void> _openChapter([_ChapterItem? item, int? offset]) async {
+    if (_openingReader) return;
+    _openingReader = true;
+    FocusManager.instance.primaryFocus?.unfocus();
+    try {
+      await Routes.navigateTo(
+        context,
+        Routes.read,
+        params: {
+          'read': jsonEncode(_book),
+          if (item != null) 'index': '${item.index}',
+          if (item != null) 'chapterId': '${item.chapter.id}',
+          if (offset != null) 'offset': '$offset',
+        },
+      );
+    } finally {
+      _openingReader = false;
+    }
     if (!mounted) return;
-    await Routes.navigateTo(
-      context,
-      Routes.read,
-      params: {'read': jsonEncode(book), 'index': '$index'},
-    );
-    if (!mounted || _chapters.isEmpty) return;
-    // 从阅读页返回后刷新「当前章节」高亮。
-    final current = await _resolveCurrentIndex(_chapters);
-    if (!mounted || current == _currentIndex) return;
-    setState(() => _currentIndex = current);
+    unawaited(_load(showLoading: false));
+    unawaited(_loadBookmarks());
+  }
+
+  double _rowExtent() {
+    final scaler = MediaQuery.textScalerOf(context);
+    final title = scaler.scale(15) * 1.2;
+    return _grid
+        ? (title + 22).clamp(48.0, double.infinity)
+        : title + scaler.scale(12) * 1.2 + 29;
   }
 
   void _locateCurrent() {
     if (_currentIndex < 0 || !_scroll.hasClients) return;
     final position = _visible.indexWhere((e) => e.index == _currentIndex);
     if (position < 0) return;
-    final header = _headerKey.currentContext?.size?.height ?? 0;
     final perRow = _grid ? _columns : 1;
-    final extent = _grid ? _gridRowExtent : _listRowExtent;
-    final offset = header + (position ~/ perRow) * extent - 80;
+    final offset = (position ~/ perRow) * _rowExtent() - 16;
     _scroll.animateTo(
       offset.clamp(0.0, _scroll.position.maxScrollExtent),
       duration: const Duration(milliseconds: 320),
       curve: Curves.easeOutCubic,
     );
-    // 目标单元格构建完成后精确对齐一次。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final cell = _currentKey.currentContext;
-      if (cell == null || !cell.mounted) return;
-      Scrollable.ensureVisible(
-        cell,
-        alignment: 0.3,
-        duration: const Duration(milliseconds: 200),
-      );
-    });
   }
 
   @override
@@ -186,32 +296,42 @@ class _ChapterListPageState extends State<ChapterListPage> {
     final name = _book.name.trim();
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: p.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-      child: Scaffold(
-        backgroundColor: p.canvas,
-        body: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              _TopBar(
-                palette: p,
-                title: name.isEmpty ? '章节列表' : name,
-                grid: _grid,
-                onToggleView: () => setState(() => _grid = !_grid),
-              ),
-              Expanded(
-                child: Stack(
-                  children: [
-                    _body(p),
-                    if (!_loading && _error == null && _currentIndex >= 0)
-                      Positioned(
-                        right: 12,
-                        bottom: 16 + MediaQuery.paddingOf(context).bottom,
-                        child: _LocateButton(palette: p, onTap: _locateCurrent),
-                      ),
+      child: DefaultTabController(
+        length: _CatalogTab.values.length,
+        child: Scaffold(
+          backgroundColor: p.sheet,
+          body: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _TopBar(
+                  palette: p,
+                  title: name.isEmpty ? '章节列表' : name,
+                  grid: _grid,
+                  onToggleView: _tab == _CatalogTab.catalog
+                      ? () => setState(() => _grid = !_grid)
+                      : null,
+                ),
+                TabBar(
+                  labelColor: p.sectionAccent,
+                  unselectedLabelColor: p.inkSecondary,
+                  indicatorColor: p.sectionAccent,
+                  dividerColor: p.hairline,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  onTap: (index) {
+                    FocusScope.of(context).unfocus();
+                    setState(() => _tab = _CatalogTab.values[index]);
+                  },
+                  tabs: const [
+                    Tab(text: '目录'),
+                    Tab(text: '最新'),
+                    Tab(text: '足迹'),
+                    Tab(text: '书签'),
                   ],
                 ),
-              ),
-            ],
+                Expanded(child: _body(p)),
+              ],
+            ),
           ),
         ),
       ),
@@ -219,96 +339,244 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   Widget _body(AppPalette p) {
+    if (_tab == _CatalogTab.bookmarks) return _bookmarkList(p);
     if (_loading) return _Skeleton(palette: p);
     final error = _error;
     if (error != null) {
       return _ErrorView(message: error, onRetry: _load);
     }
+    return switch (_tab) {
+      _CatalogTab.catalog => _catalog(p),
+      _CatalogTab.latest => _latestList(p),
+      _CatalogTab.history => _history(p),
+      _CatalogTab.bookmarks => _bookmarkList(p),
+    };
+  }
+
+  Widget _catalog(AppPalette p) {
     final items = _visible;
     final perRow = _grid ? _columns : 1;
     final rows = (items.length / perRow).ceil();
-    return CustomScrollView(
-      controller: _scroll,
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      slivers: [
-        SliverToBoxAdapter(child: _header(p, items.length)),
-        if (items.isEmpty)
-          SliverToBoxAdapter(child: _empty(p))
-        else
-          SliverList.builder(
-            itemCount: rows,
-            itemBuilder: (context, row) => _row(p, items, row, perRow),
+    final showLocate = items.any((item) => item.index == _currentIndex);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return Column(
+      children: [
+        _header(p, items.length),
+        Expanded(
+          child: Stack(
+            children: [
+              ListView.builder(
+                key: const PageStorageKey('chapter-catalog'),
+                controller: _scroll,
+                padding: EdgeInsets.only(
+                  bottom: bottomInset + (showLocate ? 64 : 16),
+                ),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                itemExtent: _rowExtent(),
+                itemCount: items.isEmpty ? 1 : rows,
+                itemBuilder: (context, row) => items.isEmpty
+                    ? Center(
+                        child: Text(
+                          _query.isEmpty ? '暂无章节' : '没有找到相关章节',
+                          style: TextStyle(fontSize: 13, color: p.inkSecondary),
+                        ),
+                      )
+                    : _row(p, items, row, perRow),
+              ),
+              if (showLocate)
+                Positioned(
+                  right: 16,
+                  bottom: 12 + bottomInset,
+                  child: _LocateButton(palette: p, onTap: _locateCurrent),
+                ),
+            ],
           ),
-        SliverToBoxAdapter(child: _footer(p)),
-        SliverToBoxAdapter(
-          child: SizedBox(height: 20 + MediaQuery.paddingOf(context).bottom),
         ),
       ],
     );
   }
 
-  /// WAP `.novel-header`：红色标题条 + 《书名》目录 + 章节数 + 倒序 / 正序。
+  Widget _latestList(AppPalette p) {
+    if (_latest.isEmpty) {
+      return _emptyTab(p, RemixIcons.time_line, '暂无更新章节');
+    }
+    return ListView(
+      key: const PageStorageKey('chapter-latest'),
+      padding: EdgeInsets.only(
+        bottom: 16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        _sectionLabel(p, '最近更新 · ${_latest.length}章'),
+        for (final item in _latest) _chapterTile(p, item),
+      ],
+    );
+  }
+
+  Widget _history(AppPalette p) {
+    if (_progressLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final index = _currentIndex;
+    if (index < 0 || index >= _chapters.length) {
+      return _emptyTab(
+        p,
+        RemixIcons.history_line,
+        '还没有阅读记录',
+        detail: '开始阅读后，可在这里继续上次的位置。',
+      );
+    }
+    return ListView(
+      padding: EdgeInsets.only(
+        bottom: 16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        _sectionLabel(p, '上次阅读'),
+        _chapterTile(p, (
+          index: index,
+          chapter: _chapters[index],
+        ), resume: true),
+      ],
+    );
+  }
+
+  Widget _bookmarkList(AppPalette p) {
+    if (_bookmarks.isEmpty) {
+      return _emptyTab(
+        p,
+        RemixIcons.bookmark_line,
+        '还没有书签',
+        detail: '在阅读器中添加书签，即可从这里回到原页。',
+      );
+    }
+    return ListView.builder(
+      key: const PageStorageKey('chapter-bookmarks'),
+      padding: EdgeInsets.only(
+        bottom: 16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      itemCount: _bookmarks.length + 1,
+      itemBuilder: (context, i) {
+        if (i == 0) return _sectionLabel(p, '本机书签 · ${_bookmarks.length}条');
+        final mark = _bookmarks[i - 1];
+        final title = mark.chapterTitle.trim();
+        final date = mark.createdAt > 0
+            ? DateTime.fromMillisecondsSinceEpoch(mark.createdAt).toString()
+            : '';
+        final item = _loading || _error != null ? null : _bookmarkItem(mark);
+        return _CatalogTile(
+          palette: p,
+          leading: Icon(
+            RemixIcons.bookmark_line,
+            size: 18,
+            color: p.sectionAccent,
+          ),
+          title: title.isEmpty ? '第${mark.chapterIndex + 1}章' : title,
+          subtitle: _shortDate(date),
+          trailing: Icon(
+            CupertinoIcons.chevron_right,
+            size: 14,
+            color: p.inkSecondary,
+          ),
+          onTap: item != null
+              ? () => _openChapter(item, mark.charOffset)
+              : null,
+        );
+      },
+    );
+  }
+
+  _ChapterItem? _bookmarkItem(Bookmark bookmark) {
+    final index = bookmark.chapterIndex;
+    final title = bookmark.chapterTitle.trim();
+    final indexed = index >= 0 && index < _chapters.length
+        ? (index: index, chapter: _chapters[index])
+        : null;
+    if (title.isEmpty || indexed?.chapter.title.trim() == title) return indexed;
+
+    _ChapterItem? match;
+    for (final (i, chapter) in _chapters.indexed) {
+      if (chapter.title.trim() != title) continue;
+      if (match != null) return null;
+      match = (index: i, chapter: chapter);
+    }
+    // Older bookmarks have no stable ID; titles may have since been edited.
+    return match ?? indexed;
+  }
+
+  Widget _sectionLabel(AppPalette p, String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: p.inkSecondary,
+      ),
+    ),
+  );
+
+  Widget _emptyTab(
+    AppPalette p,
+    IconData icon,
+    String title, {
+    String? detail,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            Icon(icon, size: 30, color: p.inkTertiary),
+            Text(
+              title,
+              style: TextStyle(color: p.ink, fontWeight: FontWeight.w600),
+            ),
+            if (detail != null)
+              Text(
+                detail,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.inkSecondary),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _header(AppPalette p, int visibleCount) {
-    final name = _book.name.trim();
-    final count = _query.isEmpty
-        ? '共${_chapters.length}章'
-        : '匹配$visibleCount章';
+    final count = _query.isEmpty ? '共${_chapters.length}章' : '匹配$visibleCount章';
     return Container(
-      key: _headerKey,
-      color: p.sheet,
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: p.hairline)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _searchField(p),
           Row(
             children: [
-              Container(width: 2, height: 16, color: p.sectionAccent),
-              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  name.isEmpty ? '目录' : '《$name》目录',
+                  count,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 16, color: p.ink),
+                  style: TextStyle(fontSize: 13, color: p.inkSecondary),
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                count,
-                style: TextStyle(fontSize: 14, color: p.inkTertiary),
-              ),
-              const SizedBox(width: 10),
-              Pressable(
-                onTap: () => setState(() => _descending = !_descending),
-                haptic: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        RemixIcons.arrow_up_down_line,
-                        size: 14,
-                        color: p.inkTertiary,
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        _descending ? '正序' : '倒序',
-                        style: TextStyle(fontSize: 14, color: p.inkTertiary),
-                      ),
-                    ],
-                  ),
+              TextButton.icon(
+                onPressed: () => setState(() => _descending = !_descending),
+                icon: const Icon(RemixIcons.arrow_up_down_line, size: 15),
+                label: Text(_descending ? '正序' : '倒序'),
+                style: TextButton.styleFrom(
+                  foregroundColor: p.inkSecondary,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          _searchField(p),
         ],
       ),
     );
@@ -358,147 +626,178 @@ class _ChapterListPageState extends State<ChapterListPage> {
     );
   }
 
-  /// 一行 = 网格 3 格或列表 1 格；行底 hairline + 格间竖线与 WAP 一致。
-  Widget _row(
-    AppPalette p,
-    List<({int index, PlatformChapter chapter})> items,
-    int row,
-    int perRow,
-  ) {
+  Widget _row(AppPalette p, List<_ChapterItem> items, int row, int perRow) {
+    if (!_grid) return _chapterTile(p, items[row]);
     final start = row * perRow;
     return Container(
       decoration: BoxDecoration(
-        color: p.sheet,
         border: Border(bottom: BorderSide(color: p.hairline)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: SizedBox(
-        height: _grid ? _gridRowExtent : _listRowExtent,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var col = 0; col < perRow; col++)
+            Expanded(
+              child: start + col < items.length
+                  ? _gridCell(p, items[start + col], col == perRow - 1)
+                  : const SizedBox.shrink(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _chapterTitle(_ChapterItem item) {
+    final title = item.chapter.title.trim();
+    return title.isEmpty ? '第${item.index + 1}章' : title;
+  }
+
+  bool _locked(PlatformChapter chapter) => !chapter.isFree && !chapter.bought;
+
+  Widget _lockIcon(AppPalette p) => Tooltip(
+    message: '未订阅',
+    child: Icon(RemixIcons.lock_line, size: 15, color: p.inkSecondary),
+  );
+
+  Widget _chapterTile(AppPalette p, _ChapterItem item, {bool resume = false}) {
+    final isCurrent = item.index == _currentIndex;
+    final chapter = item.chapter;
+    final date = _shortDate(chapter.updateTime);
+    return _CatalogTile(
+      palette: p,
+      active: isCurrent,
+      leading: isCurrent
+          ? Icon(RemixIcons.book_open_line, size: 17, color: p.sectionAccent)
+          : Text(
+              '${item.index + 1}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: p.inkSecondary),
+            ),
+      title: _chapterTitle(item),
+      subtitle: [
+        if (chapter.words > 0) '${chapter.words}字',
+        if (date.isNotEmpty) date,
+      ].join(' · '),
+      trailing: _locked(chapter)
+          ? _lockIcon(p)
+          : resume
+          ? Icon(CupertinoIcons.chevron_right, size: 14, color: p.inkSecondary)
+          : null,
+      onTap: resume ? () => _openChapter() : () => _openChapter(item),
+    );
+  }
+
+  Widget _gridCell(AppPalette p, _ChapterItem item, bool lastColumn) {
+    final isCurrent = item.index == _currentIndex;
+    return InkWell(
+      onTap: () => _openChapter(item),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isCurrent ? p.sectionAccent.withValues(alpha: 0.08) : null,
+          border: lastColumn
+              ? null
+              : Border(right: BorderSide(color: p.hairline)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.center,
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
           children: [
-            for (var col = 0; col < perRow; col++)
-              Expanded(
-                child: start + col < items.length
-                    ? _cell(p, items[start + col], col == perRow - 1)
-                    : const SizedBox.shrink(),
+            Flexible(
+              child: Text(
+                _chapterTitle(item),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: isCurrent ? p.sectionAccent : p.ink,
+                ),
               ),
+            ),
+            if (_locked(item.chapter)) _lockIcon(p),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _cell(
-    AppPalette p,
-    ({int index, PlatformChapter chapter}) item,
-    bool lastColumn,
-  ) {
-    final isCurrent = item.index == _currentIndex;
-    final locked = !item.chapter.isFree && !item.chapter.bought;
-    final title = item.chapter.title.trim();
-    return Pressable(
-      key: isCurrent ? _currentKey : null,
-      onTap: () => _openChapter(item.index),
-      haptic: false,
-      scale: 0.98,
-      child: Container(
-        decoration: BoxDecoration(
-          border: lastColumn
-              ? null
-              : Border(right: BorderSide(color: p.hairline)),
-        ),
-        padding: EdgeInsets.symmetric(horizontal: _grid ? 8 : 2),
-        alignment: Alignment.center,
-        child: _grid
-            ? Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      title.isEmpty ? '第${item.index + 1}章' : title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.35,
-                        color: isCurrent ? p.sectionAccent : p.ink,
-                        fontWeight: isCurrent
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (locked) ...[
-                    const SizedBox(width: 3),
-                    Icon(RemixIcons.lock_line, size: 11, color: p.inkTertiary),
-                  ],
-                ],
-              )
-            : Row(
-                children: [
-                  SizedBox(
-                    width: 40,
-                    child: Text(
-                      '${item.index + 1}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: p.inkTertiary),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      title.isEmpty ? '第${item.index + 1}章' : title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: isCurrent ? p.sectionAccent : p.ink,
-                        fontWeight: isCurrent
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (locked) ...[
-                    const SizedBox(width: 6),
-                    Icon(RemixIcons.lock_line, size: 12, color: p.inkTertiary),
-                  ],
-                  if (item.chapter.updateTime.trim().isNotEmpty) ...[
-                    const SizedBox(width: 8),
+class _CatalogTile extends StatelessWidget {
+  const _CatalogTile({
+    required this.palette,
+    required this.leading,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.active = false,
+    this.trailing,
+  });
+
+  final AppPalette palette;
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+  final bool active;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Material(
+      color: active
+          ? Color.alphaBlend(p.sectionAccent.withValues(alpha: 0.08), p.sheet)
+          : p.sheet,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: p.hairline)),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+          child: Row(
+            spacing: 10,
+            children: [
+              SizedBox(width: 24, child: Center(child: leading)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 3,
+                  children: [
                     Text(
-                      _shortDate(item.chapter.updateTime),
-                      style: TextStyle(fontSize: 11, color: p.inkTertiary),
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.2,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                        color: active ? p.sectionAccent : p.ink,
+                      ),
                     ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.2,
+                          color: p.inkSecondary,
+                        ),
+                      ),
                   ],
-                ],
+                ),
               ),
-      ),
-    );
-  }
-
-  Widget _empty(AppPalette p) {
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.symmetric(vertical: 40),
-      alignment: Alignment.center,
-      child: Text(
-        _query.isEmpty ? '暂无章节' : '没有找到相关章节',
-        style: TextStyle(fontSize: 12, color: p.inkTertiary),
-      ),
-    );
-  }
-
-  Widget _footer(AppPalette p) {
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      alignment: Alignment.center,
-      child: Text(
-        '— 共${_chapters.length}章 —',
-        style: TextStyle(fontSize: 12, color: p.inkTertiary),
+              ?trailing,
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -515,7 +814,7 @@ class _TopBar extends StatelessWidget {
   final AppPalette palette;
   final String title;
   final bool grid;
-  final VoidCallback onToggleView;
+  final VoidCallback? onToggleView;
 
   @override
   Widget build(BuildContext context) {
@@ -548,19 +847,18 @@ class _TopBar extends StatelessWidget {
               ),
             ),
           ),
-          Pressable(
-            onTap: onToggleView,
-            haptic: false,
-            child: SizedBox(
-              width: 40,
-              height: 44,
-              child: Icon(
+          if (onToggleView == null)
+            const SizedBox(width: 40)
+          else
+            IconButton(
+              onPressed: onToggleView,
+              tooltip: grid ? '切换列表视图' : '切换网格视图',
+              icon: Icon(
                 grid ? RemixIcons.list_view : RemixIcons.grid_line,
                 size: 19,
                 color: p.inkSecondary,
               ),
             ),
-          ),
         ],
       ),
     );
@@ -592,10 +890,7 @@ class _LocateButton extends StatelessWidget {
           children: [
             Icon(RemixIcons.focus_line, size: 15, color: p.accent),
             const SizedBox(width: 5),
-            Text(
-              '当前章节',
-              style: TextStyle(fontSize: 12, color: p.inkSecondary),
-            ),
+            Text('当前章节', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
           ],
         ),
       ),
@@ -676,7 +971,11 @@ class _ErrorView extends StatelessWidget {
             Text(
               message,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, height: 1.6, color: p.inkSecondary),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.6,
+                color: p.inkSecondary,
+              ),
             ),
             const SizedBox(height: 14),
             TextButton(onPressed: onRetry, child: const Text('重新加载')),
@@ -691,5 +990,5 @@ String _shortDate(String raw) {
   final parsed = DateTime.tryParse(raw.trim());
   if (parsed == null) return raw.trim();
   String two(int value) => value.toString().padLeft(2, '0');
-  return '${two(parsed.month)}-${two(parsed.day)}';
+  return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)}';
 }

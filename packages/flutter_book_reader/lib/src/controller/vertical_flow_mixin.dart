@@ -1,8 +1,21 @@
+import 'package:flutter/foundation.dart';
+
 import 'chapter_content_mixin.dart';
 import 'reader_controller_base.dart';
 
 /// 纵向连续滚动的章节流能力（上下滚动模式使用）。
 mixin VerticalFlowMixin on ReaderControllerBase, ChapterContentMixin {
+  final ChangeNotifier _verticalPositionChanges = ChangeNotifier();
+
+  /// 章内滚动只更新保存用的锚点，无需重建正文。
+  Listenable get verticalPositionChanges => _verticalPositionChanges;
+
+  @override
+  void dispose() {
+    _verticalPositionChanges.dispose();
+    super.dispose();
+  }
+
   /// 临近底部时接上下一章，返回是否发生追加。
   bool appendNextFlowChapter() {
     final int last = flowChapters.last;
@@ -31,12 +44,27 @@ mixin VerticalFlowMixin on ReaderControllerBase, ChapterContentMixin {
   }
 
   /// 纵向滚动时根据视口所处章节更新“当前章”。
-  void setCurrentChapter(int index) {
-    if (index != chapterIndex) {
-      chapterIndex = index;
-      signature = ''; // 切回横向模式时按当前章重新分页
+  void setCurrentChapter(int index, {bool atTitle = false, int? bodyOffset}) {
+    if (index == chapterIndex &&
+        atTitle == onTitlePage &&
+        (bodyOffset == null || bodyOffset == bodyAnchor)) {
+      return;
+    }
+    final bool changedChapter = index != chapterIndex;
+    final bool changedSection = changedChapter || atTitle != onTitlePage;
+    onTitlePage = atTitle;
+    chapterIndex = index;
+    final int anchor = bodyOffset ?? 0;
+    bodyAnchor = anchor;
+    charOffset = offsetsOf(index)?.toRendered(anchor) ?? 0;
+    signature = '';
+    if (changedChapter) {
       prefetchAround(index);
+    }
+    if (changedSection) {
       notifyListeners();
+    } else {
+      _verticalPositionChanges.notifyListeners();
     }
   }
 }

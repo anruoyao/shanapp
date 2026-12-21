@@ -16,37 +16,43 @@ import 'package:fluro/fluro.dart';
 import 'package:flutter/material.dart';
 
 // 根目录
-var rootHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return BookShelf();
-});
+var rootHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    return BookShelf();
+  },
+);
 // 根目录
 
 // 设置页 - 示例：不传参数
-var searchHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  String type = (params['type']![0]);
-  String name = (params['name']![0]);
-  return Search(type, name);
-});
-var loginHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return Login();
-});
+var searchHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    String type = (params['type']![0]);
+    String name = (params['name']![0]);
+    return Search(type, name);
+  },
+);
+var loginHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    return Login();
+  },
+);
 
-var registerHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return Register();
-});
-var modifyPasswordHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return ForgetPass();
-});
+var registerHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    return Register();
+  },
+);
+var modifyPasswordHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    return ForgetPass();
+  },
+);
 
-var sortShelfHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return SortShelf();
-});
+var sortShelfHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    return SortShelf();
+  },
+);
 
 //// 网页加载 - 示例：传多个字符串参数
 //var webViewHandler =
@@ -61,29 +67,42 @@ var sortShelfHandler =
 //});
 
 // 示例：传多个model参数
-var readHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  Book bookInfo = Book.fromJson(convert.jsonDecode(params['read']![0]));
-  final raw = params['index'];
-  final index = (raw == null || raw.isEmpty) ? null : int.tryParse(raw.first);
-  return ReadBook(bookInfo, chapterIndex: index);
-});
-var chaptersHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  BookInfo bookInfo =
-      BookInfo.fromJson(convert.jsonDecode(params['chapters']![0]));
+var readHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    Book bookInfo = Book.fromJson(convert.jsonDecode(params['read']![0]));
+    final raw = params['index'];
+    final index = (raw == null || raw.isEmpty) ? null : int.tryParse(raw.first);
+    final chapterId = int.tryParse(params['chapterId']?.firstOrNull ?? '');
+    final offset = int.tryParse(params['offset']?.firstOrNull ?? '');
+    return ReadBook(
+      bookInfo,
+      chapterIndex: index,
+      chapterId: chapterId != null && chapterId > 0 ? chapterId : null,
+      startCharOffset: offset != null && offset >= 0 ? offset : null,
+    );
+  },
+);
+var chaptersHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    BookInfo bookInfo = BookInfo.fromJson(
+      convert.jsonDecode(params['chapters']![0]),
+    );
 
-  return ChapterListPage(bookInfo);
-});
-var detailHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  BookInfo bookInfo =
-      BookInfo.fromJson(convert.jsonDecode(params['detail']![0]));
+    return ChapterListPage(bookInfo);
+  },
+);
+var detailHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    BookInfo bookInfo = BookInfo.fromJson(
+      convert.jsonDecode(params['detail']![0]),
+    );
 
-  return BookDetail(bookInfo);
-});
+    return BookDetail(bookInfo);
+  },
+);
 
-var logsHandler =
-    Handler(handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
-  return const LogViewer();
-});
+var logsHandler = Handler(
+  handlerFunc: (BuildContext? context, Map<String, List<String>> params) {
+    return const LogViewer();
+  },
+);

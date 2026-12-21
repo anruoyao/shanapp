@@ -69,11 +69,25 @@ class _HorizontalReaderState extends ReaderModeViewState<HorizontalReader> {
     } else if (_pageController.hasClients) {
       final int current = (_pageController.page ?? target.toDouble()).round();
       if (current != target) {
-        _pageController.animateToPage(
-          target,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeInOut,
-        );
+        final PageController pages = _pageController;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !identical(_pageController, pages) ||
+              !pages.hasClients ||
+              target != _targetIndex) {
+            return;
+          }
+          if ((current - target).abs() > 1) {
+            // An animated seek reports intermediate pages as user navigation.
+            pages.jumpToPage(target);
+          } else {
+            pages.animateToPage(
+              target,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeInOut,
+            );
+          }
+        });
       }
     }
   }
@@ -86,19 +100,12 @@ class _HorizontalReaderState extends ReaderModeViewState<HorizontalReader> {
 
   @override
   Widget build(BuildContext context) {
-    // 当前章正文尚未就绪：整页加载态 / 失败可重试
-    if (controller.pages.isEmpty) {
-      final int idx = controller.chapterIndex;
-      return ReaderStatusPage(
-        theme: theme,
-        error: controller.hasError(idx),
-        onRetry: () => controller.retry(idx),
-      );
-    }
+    final bool bodyUnavailable = controller.pages.isEmpty;
+    if (bodyUnavailable && !_hasTitle) return _chapterStatus();
 
-    final int trailing = controller.hasNext ? 1 : 0;
-    // 未解锁付费章只放行首页，故本章可见页数用 visiblePageCount 而非全部页数。
-    final int visible = controller.visiblePageCount;
+    final int trailing = !bodyUnavailable && controller.hasNext ? 1 : 0;
+    // 正文未就绪时，扉页后保留一个加载或重试页。
+    final int visible = bodyUnavailable ? 1 : controller.visiblePageCount;
     final int itemCount = _front + visible + trailing;
 
     return PageView.builder(
@@ -130,13 +137,25 @@ class _HorizontalReaderState extends ReaderModeViewState<HorizontalReader> {
           } else if (real >= visible) {
             page = _boundaryFrame(controller.chapterIndex + 1, atEnd: false);
           } else {
-            page = _frame(controller.chapterIndex, controller.pages, real);
+            page = bodyUnavailable
+                ? _chapterStatus()
+                : _frame(controller.chapterIndex, controller.pages, real);
           }
         }
         // 每页带不透明纸张底色：覆盖翻页时新页才能真正盖住下层，而非透视穿透。
         return _styled(v, ColoredBox(color: theme.paperColor, child: page));
       },
     );
+  }
+
+  Widget _chapterStatus() {
+    final int idx = controller.chapterIndex;
+    return buildChapterError(context, controller, idx) ??
+        ReaderStatusPage(
+          theme: theme,
+          error: controller.hasError(idx),
+          onRetry: () => controller.retry(idx),
+        );
   }
 
   Widget _titlePage() => controller.titlePageBuilder!(context, theme);
@@ -185,11 +204,12 @@ class _HorizontalReaderState extends ReaderModeViewState<HorizontalReader> {
   Widget _boundaryFrame(int chapterIdx, {required bool atEnd}) {
     final List<ReaderPage>? pages = controller.pagesFor(chapterIdx);
     if (pages == null) {
-      return ReaderStatusPage(
-        theme: theme,
-        error: controller.hasError(chapterIdx),
-        onRetry: () => controller.retry(chapterIdx),
-      );
+      return buildChapterError(context, controller, chapterIdx) ??
+          ReaderStatusPage(
+            theme: theme,
+            error: controller.hasError(chapterIdx),
+            onRetry: () => controller.retry(chapterIdx),
+          );
     }
     // 付费章只展示首页：边界预览也固定首页，避免露出被隐藏的付费正文。
     final int pageIdx = (!controller.chapterLocked(chapterIdx) && atEnd)

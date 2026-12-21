@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_book_reader/flutter_book_reader.dart';
 import 'package:flutter_book_reader/src/paginator.dart';
 import 'package:flutter_book_reader/src/widgets/page_frame.dart';
 import 'package:flutter_book_reader/src/widgets/catalog_sheet.dart';
 import 'package:flutter_book_reader/src/widgets/reader_menu.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,7 +77,8 @@ void main() {
 
     bool appended = false;
     for (int i = 0; i < 40; i++) {
-      await tester.fling(find.byType(ListView), const Offset(0, -600), 1500);
+      await tester.fling(
+          find.byType(CustomScrollView), const Offset(0, -600), 1500);
       await tester.pumpAndSettle();
       if (find.text('第 2 章').evaluate().isNotEmpty) {
         appended = true;
@@ -82,6 +86,144 @@ void main() {
       }
     }
     expect(appended, isTrue, reason: '向下滚动应自动接入下一章，无需点按钮');
+  });
+
+  testWidgets('上下滚动：提前请求下一章，正文就绪后接入且保持位置', (tester) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final _DelayedNextChapterSource source = _DelayedNextChapterSource();
+    addTearDown(config.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(source: source, config: config),
+    ));
+    await tester.pumpAndSettle();
+
+    final ScrollPosition position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    expect(source.bodyLoadCountByChapter[1], 1);
+    expect(find.text('第 2 章'), findsNothing);
+    final double firstChapterExtent = position.maxScrollExtent;
+    position.jumpTo(firstChapterExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('第 2 章'), findsNothing);
+    expect(position.maxScrollExtent, firstChapterExtent);
+
+    source.ready.complete();
+    await tester.pumpAndSettle();
+    expect(source.bodyLoadCountByChapter[1], 1);
+    expect(find.text('第 2 章'), findsWidgets);
+    expect(position.maxScrollExtent, greaterThan(firstChapterExtent));
+    expect(position.pixels, closeTo(firstChapterExtent, 0.01));
+  });
+
+  testWidgets('raw body progress survives scroll, reopen and pagination', (
+    WidgetTester tester,
+  ) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final InMemoryReaderProgressStore store = InMemoryReaderProgressStore();
+    final BookReaderController controller = BookReaderController();
+    final _CanonicalBodySource source = _CanonicalBodySource();
+    addTearDown(config.dispose);
+    addTearDown(controller.dispose);
+
+    Widget reader() => MaterialApp(
+            home: BookReader(
+          source: source,
+          config: config,
+          progressStore: store,
+          controller: controller,
+          titlePageBuilder: (_, __) => const Center(child: Text('Cover')),
+        ));
+
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isTrue);
+    controller.nextPage();
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isFalse);
+    expect(controller.position!.charOffset, 0);
+
+    final ScrollableState scroll = tester.state<ScrollableState>(
+      find.descendant(
+          of: find.byType(CustomScrollView), matching: find.byType(Scrollable)),
+    );
+    scroll.position.jumpTo(scroll.position.pixels + 1225);
+    await tester.pumpAndSettle();
+    final int anchor = controller.position!.charOffset;
+    expect(anchor, greaterThan(source.body.indexOf('Paragraph 1:')));
+    expect(anchor, lessThan(source.body.length));
+    expect(controller.position!.isLegacyOffset, isFalse);
+    final double pixels = scroll.position.pixels;
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect((await store.load('fake-book'))!.charOffset, anchor);
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    final ScrollableState restored = tester.state<ScrollableState>(
+      find.descendant(
+          of: find.byType(CustomScrollView), matching: find.byType(Scrollable)),
+    );
+    expect(restored.position.pixels, closeTo(pixels, 40));
+    expect(controller.position!.charOffset, anchor);
+
+    for (final FlipType mode in <FlipType>[
+      FlipType.slideHorizontal,
+      FlipType.cover,
+      FlipType.simulation,
+      FlipType.none,
+    ]) {
+      config.setFlipType(mode);
+      await tester.pumpAndSettle();
+      expect(controller.position!.charOffset, anchor);
+      expect(controller.position!.isTitlePage, isFalse);
+      expect(controller.currentPageText, isNotEmpty);
+    }
+    config.setFlipType(FlipType.slideHorizontal);
+    await tester.pumpAndSettle();
+    final int distantAnchor = source.body.indexOf('Paragraph 20:');
+    controller.goToPosition(
+        ReadingPosition(chapterIndex: 0, charOffset: distantAnchor));
+    await tester.pumpAndSettle();
+    expect(controller.position!.charOffset, distantAnchor);
+    expect(controller.currentPageText, contains('Paragraph 20:'));
+    controller
+        .goToPosition(ReadingPosition(chapterIndex: 0, charOffset: anchor));
+    await tester.pumpAndSettle();
+    config.setFirstLineIndent(4);
+    config.increaseFont();
+    await tester.pumpAndSettle();
+    expect(controller.position!.charOffset, anchor);
+    config.setFlipType(FlipType.scrollVertical);
+    await tester.pumpAndSettle();
+    expect(controller.position!.charOffset, anchor);
+
+    controller.goToPosition(
+        const ReadingPosition(chapterIndex: 0, isTitlePage: true));
+    await tester.pumpAndSettle();
+    expect(controller.position!.isTitlePage, isTrue);
+    expect(controller.position!.charOffset, 0);
+    final ScrollableState cover = tester.state<ScrollableState>(
+      find.descendant(
+          of: find.byType(CustomScrollView), matching: find.byType(Scrollable)),
+    );
+    expect(cover.position.pixels, cover.position.minScrollExtent);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    config.setFlipType(FlipType.simulation);
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(find.text('Cover'), findsOneWidget);
+    expect(controller.position!.isTitlePage, isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('中间点击唤出菜单后，再次点击空白处可隐藏菜单', (WidgetTester tester) async {
@@ -608,6 +750,101 @@ void main() {
     expect(find.textContaining('1/'), findsWidgets, reason: '翻过扉页应进入正文第一页');
   });
 
+  testWidgets('上下滚动可越过扉页并从很短的首章续读', (WidgetTester tester) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final BookReaderController controller = BookReaderController();
+    final FakeBookSource source =
+        FakeBookSource(chapters: 1, paragraphsPerChapter: 1);
+    final InMemoryReaderProgressStore progress = InMemoryReaderProgressStore();
+    addTearDown(config.dispose);
+    addTearDown(controller.dispose);
+
+    Widget reader() => MaterialApp(
+          home: BookReader(
+            source: source,
+            controller: controller,
+            config: config,
+            progressStore: progress,
+            titlePageBuilder: (_, __) => const Center(child: Text('作品扉页')),
+          ),
+        );
+
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(find.text('作品扉页').hitTestable(), findsOneWidget);
+    await tester.fling(
+        find.byType(CustomScrollView), const Offset(0, -450), 1900);
+    await tester.pumpAndSettle();
+    expect(controller.position?.isTitlePage, isFalse);
+    expect(find.text('作品扉页').hitTestable(), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(controller.position?.isTitlePage, isFalse);
+    expect(find.text('作品扉页').hitTestable(), findsNothing);
+    expect(find.byType(ReaderProse).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('第八章续读时小幅滑动和前章加载不会跳章', (
+    WidgetTester tester,
+  ) async {
+    final ReaderConfig config = ReaderConfig()
+      ..setFlipType(FlipType.scrollVertical);
+    final BookReaderController controller = BookReaderController();
+    final _DelayedTallPredecessorSource source =
+        _DelayedTallPredecessorSource();
+    final InMemoryReaderProgressStore store = InMemoryReaderProgressStore();
+    await store.save(
+        'fake-book', const ReadingPosition(chapterIndex: 7, charOffset: 50));
+    addTearDown(config.dispose);
+    addTearDown(controller.dispose);
+    final List<int> changes = <int>[];
+    Widget reader() => MaterialApp(
+          home: BookReader(
+            source: source,
+            controller: controller,
+            config: config,
+            progressStore: store,
+            onChapterChanged: changes.add,
+          ),
+        );
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(controller.position?.chapterIndex, 7);
+    final Finder viewport = find.byType(CustomScrollView);
+    final ScrollableState scroll = tester.state<ScrollableState>(
+      find.descendant(of: viewport, matching: find.byType(Scrollable)),
+    );
+    final Finder heading = find.text('第 8 章').last;
+    final double originalTop = tester.getTopLeft(heading).dy;
+    await tester.drag(viewport, const Offset(0, -40));
+    await tester.pumpAndSettle();
+    expect(scroll.position.minScrollExtent, 0);
+    expect(tester.getTopLeft(heading).dy, lessThan(originalTop));
+    expect(controller.position?.chapterIndex, 7);
+
+    await tester.drag(viewport, const Offset(0, 30));
+    await tester.pump();
+    expect(scroll.position.minScrollExtent, 0);
+    expect(source.predecessorRequested, isTrue);
+    final double beforeLoad = tester.getTopLeft(heading).dy;
+    source.completePredecessor();
+    await tester.pumpAndSettle();
+    expect(scroll.position.minScrollExtent, lessThan(0));
+    expect(tester.getTopLeft(heading).dy, closeTo(beforeLoad, 1));
+    expect(controller.position?.chapterIndex, 7);
+    expect(changes, isEmpty);
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect((await store.load('fake-book'))?.chapterIndex, 7);
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(controller.position?.chapterIndex, 7);
+  });
+
   testWidgets('扉页：不传则不加扉页', (WidgetTester tester) async {
     await tester.pumpWidget(host(FakeBookSource()));
     await tester.pumpAndSettle();
@@ -791,6 +1028,41 @@ void main() {
         reason: '带偏移打开应定位到章内对应页，而非章首第一页');
   });
 
+  testWidgets('延迟解析起始章可覆盖旧序号并保留书签偏移', (tester) async {
+    final source = _ManifestAwareSource();
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(
+        source: source,
+        startChapter: 0,
+        resolveStartChapter: () {
+          expect(source.manifestLoaded, isTrue);
+          return 1;
+        },
+        startCharOffset: 100000,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('第 2 章'), findsWidgets);
+    expect(find.text('40.0%'), findsOneWidget);
+  });
+
+  testWidgets('起始章已删除时不回退到过期的章节序号', (tester) async {
+    final source = FakeBookSource();
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(
+        source: source,
+        labels: ReaderLabels.chinese,
+        startChapter: 0,
+        resolveStartChapter: () => throw StateError('该章节已不在目录中'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(source.bodyLoadCountByChapter, isEmpty);
+    expect(find.text(ReaderLabels.chinese.retry), findsOneWidget);
+  });
+
   testWidgets('付费章：连续锁定章中解锁一章后，可向前翻回上一锁定章而不卡死', (WidgetTester tester) async {
     // 第 3/4/5 章（index 2/3/4）付费，仅解锁第 4 章（index 3），从它打开。
     final Set<int> unlocked = <int>{3};
@@ -825,4 +1097,67 @@ void main() {
     expect(find.byKey(const ValueKey<String>('lock')), findsOneWidget,
         reason: '翻回的上一章仍锁定，应显示其锁定首页');
   });
+}
+
+class _ManifestAwareSource extends FakeBookSource {
+  bool manifestLoaded = false;
+
+  @override
+  Future<BookManifest> loadManifest() async {
+    final manifest = await super.loadManifest();
+    manifestLoaded = true;
+    return manifest;
+  }
+}
+
+class _DelayedNextChapterSource extends FakeBookSource {
+  _DelayedNextChapterSource() : super(chapters: 2);
+
+  final Completer<void> ready = Completer<void>();
+
+  @override
+  Future<String> loadChapterBody(int index) async {
+    final String body = await super.loadChapterBody(index);
+    if (index == 1) await ready.future;
+    return body;
+  }
+}
+
+class _DelayedTallPredecessorSource extends FakeBookSource {
+  _DelayedTallPredecessorSource()
+      : super(chapters: 10, paragraphsPerChapter: 4);
+
+  final Completer<String> _predecessor = Completer<String>();
+  bool predecessorRequested = false;
+
+  @override
+  Future<String> loadChapterBody(int index) {
+    if (index == 6) {
+      predecessorRequested = true;
+      return _predecessor.future;
+    }
+    return super.loadChapterBody(index);
+  }
+
+  void completePredecessor() {
+    _predecessor.complete(
+      List<String>.generate(
+        180,
+        (int i) => '高章前驱正文第 $i 段。${'较长的章节文字用于改变前驱内容加载后的布局高度。' * 10}',
+      ).join('\n'),
+    );
+  }
+}
+
+class _CanonicalBodySource extends FakeBookSource {
+  _CanonicalBodySource() : super(chapters: 1);
+
+  final String body = List<String>.generate(
+          40,
+          (int i) =>
+              ' 　Paragraph $i: ${'🐉 Long wrapping sentence with many words. ' * 6}  \r\n \r\n')
+      .join();
+
+  @override
+  Future<String> loadChapterBody(int index) async => body;
 }

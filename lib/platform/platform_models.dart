@@ -1,6 +1,8 @@
 import 'package:book/entity/book.dart';
+import 'package:book/entity/book_character.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/entity/search_item.dart';
+import 'package:book/platform/platform_book_support.dart';
 import 'package:book/platform/platform_config.dart';
 
 Map<String, dynamic> platformMap(Object? value) =>
@@ -21,6 +23,58 @@ String platformStr(Object? value) => value == null ? '' : value.toString();
 bool platformBool(Object? value) =>
     value == true || value == 1 || value == '1' || value == 'true';
 
+/// Shared App/Web reading anchor. Offset counts UTF-16 code units in the
+/// canonical chapter body; chapter 0 is the title page.
+class PlatformReadingProgress {
+  const PlatformReadingProgress({
+    required this.bookId,
+    required this.chapterId,
+    required this.offset,
+    required this.updatedAt,
+  });
+
+  final int bookId;
+  final int chapterId;
+  final int offset;
+  final int updatedAt;
+
+  static PlatformReadingProgress? tryParse(Object? value, int bookId) {
+    if (value is! Map || value['book_id'] != bookId) return null;
+    final chapterId = value['chapter_id'];
+    final offset = value['offset'];
+    final updatedAt = value['updated_at'];
+    if (chapterId is! int ||
+        chapterId < 0 ||
+        offset is! int ||
+        offset < 0 ||
+        (chapterId == 0 && offset != 0) ||
+        updatedAt is! int ||
+        updatedAt < 0) {
+      return null;
+    }
+    return PlatformReadingProgress(
+      bookId: bookId,
+      chapterId: chapterId,
+      offset: offset,
+      updatedAt: updatedAt,
+    );
+  }
+
+  Map<String, int> toJson() => {
+    'book_id': bookId,
+    'chapter_id': chapterId,
+    'offset': offset,
+    'updated_at': updatedAt,
+  };
+}
+
+class PlatformReadingProgressResult {
+  const PlatformReadingProgressResult({this.progress, this.deletedAt});
+
+  final PlatformReadingProgress? progress;
+  final int? deletedAt;
+}
+
 /// 书城 / 搜索 / 榜单通用书籍卡片。
 class PlatformBook {
   PlatformBook({
@@ -39,6 +93,7 @@ class PlatformBook {
     this.subscribeCount = 0,
     this.collectionCount = 0,
     this.recommendationCount = 0,
+    this.rankValue = 0,
   });
 
   factory PlatformBook.fromJson(Map<String, dynamic> json) => PlatformBook(
@@ -61,6 +116,7 @@ class PlatformBook {
     subscribeCount: platformInt(json['subscribe_count']),
     collectionCount: platformInt(json['collection_count']),
     recommendationCount: platformInt(json['recommendation_count']),
+    rankValue: platformInt(json['rank_metric']),
   );
 
   final int id;
@@ -78,6 +134,7 @@ class PlatformBook {
   final int subscribeCount;
   final int collectionCount;
   final int recommendationCount;
+  final int rankValue;
 
   SearchItem toSearchItem() => SearchItem(
     id: PlatformConfig.bookKey(id),
@@ -99,6 +156,7 @@ class PlatformBook {
     author: author,
     coverUrl: cover,
     category: category,
+    status: state,
     description: description,
     latestChapter: latestChapter,
     updatedAt: updateTime,
@@ -124,6 +182,8 @@ class PlatformBookDetail {
     this.readChapterId = 0,
     this.signed = false,
     this.tags = const [],
+    this.characters = const [],
+    this.support,
     this.authorTitle = '',
     this.authorBio = '',
     this.authorBookCount = 0,
@@ -155,6 +215,8 @@ class PlatformBookDetail {
               in (json['tags'] is List ? json['tags'] as List : const []))
             platformStr(tag),
         ],
+        characters: BookCharacter.listFromJson(json['characters']),
+        support: PlatformBookSupport.tryParse(json['support']),
         authorTitle: platformStr(json['author_title']),
         authorBio: platformStr(json['author_bio']),
         authorBookCount: platformInt(json['author_book_count']),
@@ -179,6 +241,8 @@ class PlatformBookDetail {
   final int readChapterId;
   final bool signed;
   final List<String> tags;
+  final List<BookCharacter> characters;
+  final PlatformBookSupport? support;
   final String authorTitle;
   final String authorBio;
   final int authorBookCount;
@@ -205,6 +269,8 @@ class PlatformBookDetail {
     paidBook: paidBook,
     signed: signed,
     tags: tags.isEmpty ? book.tags : tags,
+    characters: characters,
+    support: support,
     authorTitle: authorTitle,
     authorBio: authorBio,
     authorBookCount: authorBookCount,
@@ -384,16 +450,18 @@ class PlatformChapter {
     this.index = 0,
     this.isFree = true,
     this.bought = false,
+    this.words = 0,
     this.updateTime = '',
   });
 
   factory PlatformChapter.fromJson(Map<String, dynamic> json) =>
       PlatformChapter(
-        id: platformInt(json['id']),
+        id: int.tryParse(platformStr(json['id'])) ?? 0,
         title: platformStr(json['title']),
         index: platformInt(json['index']),
         isFree: json['is_free'] == null || platformBool(json['is_free']),
         bought: platformBool(json['bought']),
+        words: platformInt(json['words'] ?? json['word_count']),
         updateTime: platformStr(json['update_time']),
       );
 
@@ -402,6 +470,9 @@ class PlatformChapter {
   final int index;
   final bool isFree;
   final bool bought;
+
+  /// Older catalog responses omit the count; 0 means unavailable.
+  final int words;
   final String updateTime;
 }
 

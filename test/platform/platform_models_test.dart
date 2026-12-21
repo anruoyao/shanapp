@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +72,37 @@ void main() {
     expect(info.originName, PlatformConfig.sourceName);
   });
 
+  test('book characters keep their order through detail and route JSON', () {
+    final detail = PlatformBookDetail.fromJson(const {
+      'characters': [
+        {
+          'name': '林遥',
+          'avatar': 'https://shbook.top/uploads/characters/a.png',
+          'role': '主角',
+          'description': '云游剑客。\n师从青崖真人。',
+        },
+        {'name': '沈枝', 'role': '同门'},
+        null,
+        {'name': ' '},
+      ],
+    });
+
+    final json = jsonDecode(jsonEncode(detail.toBookInfo()));
+    final characters = BookInfo.fromJson(
+      json as Map<String, dynamic>,
+    ).characters;
+    expect(characters.map((item) => item.name), ['林遥', '沈枝']);
+    expect(characters.first.role, '主角');
+    expect(characters.first.description, '云游剑客。\n师从青崖真人。');
+    expect(
+      characters.first.avatar,
+      'https://shbook.top/uploads/characters/a.png',
+    );
+    expect(characters.last.avatar, isEmpty);
+    expect(BookInfo.fromJson(const {}).characters, isEmpty);
+    expect(PlatformBookDetail.fromJson(const {}).characters, isEmpty);
+  });
+
   test('catalog and chapter payloads parse', () {
     final catalog = PlatformCatalogPage.fromJson(const {
       'book_id': 9659,
@@ -80,6 +114,7 @@ void main() {
           'index': 1,
           'is_free': true,
           'bought': false,
+          'words': '2386',
           'update_time': '2026-11-16 23:24:26',
         },
         {'id': 28344, 'title': '第2章', 'index': 2, 'is_free': 0, 'bought': 1},
@@ -93,8 +128,12 @@ void main() {
 
     expect(catalog.list, hasLength(2));
     expect(catalog.list.first.isFree, isTrue);
+    expect(catalog.list.first.words, 2386);
+    expect(catalog.list.first.updateTime, '2026-11-16 23:24:26');
     expect(catalog.list.last.isFree, isFalse);
     expect(catalog.list.last.bought, isTrue);
+    expect(catalog.list.last.words, 0);
+    expect(PlatformChapter.fromJson(const {'word_count': 3188}).words, 3188);
 
     final chapter = PlatformChapterContent.fromJson(const {
       'book_id': 9659,

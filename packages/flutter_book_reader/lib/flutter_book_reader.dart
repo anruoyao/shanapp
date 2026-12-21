@@ -35,3 +35,4 @@ export 'src/text_actions.dart'
         ReaderSegmentTap,
         ReaderSegmentTapCallback;
 export 'src/underline/reader_underline_store.dart';
+export 'src/widgets/loading_page.dart' show ReaderChapterErrorBuilder;

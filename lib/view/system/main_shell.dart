@@ -5,13 +5,13 @@ import 'package:book/event/event.dart';
 import 'package:book/service/app_update_service.dart';
 import 'package:book/view/book/book_shelf.dart';
 import 'package:book/view/book/home_page.dart';
+import 'package:book/view/community/community_page.dart';
 import 'package:book/view/person/me_page.dart';
 import 'package:book/widgets/pressable.dart';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-/// App root shell: 精选 / 书架 / 发现（暂未开放） / 个人中心.
+/// App root shell: 精选 / 书架 / 发现 / 个人中心.
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
 
@@ -20,20 +20,10 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  static const int _forumIndex = 2;
-
   int _index = 0;
   StreamSubscription<NavEvent>? _navSub;
 
-  void _showForumComingSoon() {
-    BotToast.showText(text: '发现频道暂未开放，敬请期待');
-  }
-
   void _switchTo(int index) {
-    if (index == _forumIndex) {
-      _showForumComingSoon();
-      return;
-    }
     if (mounted && index != _index) {
       setState(() => _index = index);
     }
@@ -72,8 +62,7 @@ class _MainShellState extends State<MainShell> {
         children: [
           HomePage(active: _index == 0),
           BookShelf(active: _index == 1),
-          // 发现页保留给后续广场论坛，本次不渲染。
-          const SizedBox.shrink(),
+          CommunityPage(active: _index == 2),
           Me(embedded: true),
         ],
       ),

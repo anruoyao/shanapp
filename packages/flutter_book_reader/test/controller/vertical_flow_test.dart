@@ -106,6 +106,21 @@ void main() {
       expect(notified, greaterThanOrEqualTo(1));
     });
 
+    test('章内进度更新只发送位置通知', () async {
+      final ReadingController c = await flow(FakeBookSource());
+      await c.ensureLoaded(c.chapterIndex);
+      int rebuilds = 0;
+      int updates = 0;
+      c.addListener(() => rebuilds++);
+      c.verticalPositionChanges.addListener(() => updates++);
+
+      c.setCurrentChapter(c.chapterIndex, bodyOffset: 10);
+
+      expect(c.position.charOffset, 10);
+      expect(updates, 1);
+      expect(rebuilds, 0);
+    });
+
     test('设为当前章时什么都不做', () async {
       final ReadingController c = await flow(FakeBookSource());
       c.signature = 'keep-me';

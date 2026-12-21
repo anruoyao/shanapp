@@ -7,14 +7,22 @@ import 'package:book/platform/html_text.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/novel_content_repository.dart';
+
+class PlatformChapterLockedException extends PlatformApiException {
+  PlatformChapterLockedException(this.chapter)
+    : super(403, chapter.tip.isNotEmpty ? chapter.tip : '本章需要订阅后阅读');
+
+  final PlatformChapterContent chapter;
+}
 
 /// 用平台 API 提供目录与正文，并复用本地 SQLite 缓存。
 ///
 /// - 目录：每次进入阅读页先拉平台目录并同步（保留未变章节的正文缓存）；
 ///   网络失败时回退到本地已保存目录。
-/// - 正文：优先本地缓存；未缓存才请求平台，成功后写入缓存。
-///   付费锁定章节不会写入缓存，而是抛出可展示的错误信息。
+/// - 正文：共享缓存仅包含访客接口已确认可读的正文。登录后才可访问的正文
+///   不落盘，避免退出登录、换账号或订阅过期后仍可通过本地缓存读取。
 class PlatformContentRepository implements NovelContentRepository {
   PlatformContentRepository({
     PlatformApi? api,
@@ -60,6 +68,11 @@ class PlatformContentRepository implements NovelContentRepository {
     ];
     await _books.ensureExists(book);
     await _chapters.syncToc(mapped, book.id, sourceUrl: book.sourceUrl);
+    // A formerly free chapter may have become paid, regardless of ownership.
+    await _chapters.clearBodies([
+      for (var i = 0; i < remote.length; i++)
+        if (!remote[i].isFree) mapped[i].id,
+    ]);
     final persisted = await _chapters.getToc(book.id);
     if (persisted.isEmpty) {
       throw StateError('目录保存失败：${book.name}');
@@ -69,37 +82,105 @@ class PlatformContentRepository implements NovelContentRepository {
 
   @override
   Future<String> loadChapter(Book book, ChapterTocEntry chapter) async {
+    final session = _ChapterSession.capture();
+    _chapterId(book, chapter);
     final cached = await _chapters.getChapterCache(chapter.id);
+    session.check();
     if (cached.body.trim().isNotEmpty) return cached.body;
-    return refreshChapter(book, chapter);
+    return _refreshChapter(book, chapter, session);
   }
 
-  Future<String> refreshChapter(Book book, ChapterTocEntry chapter) async {
-    final chapterId = int.tryParse(chapter.url.trim());
-    if (chapterId == null) {
-      throw StateError('章节缺少有效 ID：${chapter.title}');
+  Future<String> refreshChapter(Book book, ChapterTocEntry chapter) =>
+      _refreshChapter(book, chapter, _ChapterSession.capture());
+
+  Future<String> _refreshChapter(
+    Book book,
+    ChapterTocEntry chapter,
+    _ChapterSession session,
+  ) async {
+    final chapterId = _chapterId(book, chapter);
+    // Neither bought/price nor missing catalog metadata prove public access.
+    // Only an explicitly anonymous successful chapter response can be shared.
+    PlatformChapterContent? guest;
+    try {
+      guest = await _api.chapter(chapterId, authToken: '');
+    } on PlatformApiException catch (error) {
+      session.check();
+      if (error.code == 401 || error.code == 403) {
+        await _chapters.clearBodies([chapter.id]);
+      }
+      if (session.token.isEmpty) rethrow;
     }
-    final result = await _api.chapter(chapterId);
-    final bookId = _bookId(book);
-    if (bookId != null && result.bookId != bookId) {
-      throw StateError('章节不属于当前作品：${chapter.title}');
-    }
-    if (result.locked) {
-      throw PlatformApiException(
-        403,
-        result.tip.isNotEmpty ? result.tip : '本章需要订阅后阅读',
-      );
+    session.check();
+    if (guest != null) {
+      _checkResponse(book, chapter, chapterId, guest);
+      if (!guest.locked) {
+        final body = _body(chapter, guest);
+        await _chapters.updateBodies([ChapterNode(body, chapter.id)]);
+        session.check();
+        return body;
+      }
+      await _chapters.clearBodies([chapter.id]);
+      session.check();
+      if (session.token.isEmpty) throw PlatformChapterLockedException(guest);
     }
 
+    final result = await _api.chapter(chapterId, authToken: session.token);
+    session.check();
+    _checkResponse(book, chapter, chapterId, result);
+    if (result.locked) {
+      throw PlatformChapterLockedException(result);
+    }
+    return _body(chapter, result);
+  }
+
+  String _body(ChapterTocEntry chapter, PlatformChapterContent result) {
     final body = htmlToPlainText(result.content);
     if (body.trim().isEmpty) {
       throw StateError('章节正文为空：${chapter.title}');
     }
-    await _chapters.updateBodies([ChapterNode(body, chapter.id)]);
     return body;
+  }
+
+  int _chapterId(Book book, ChapterTocEntry chapter) {
+    final chapterId = int.tryParse(chapter.url.trim());
+    if (chapterId == null ||
+        chapterId <= 0 ||
+        _bookId(book) == null ||
+        chapter.id != PlatformConfig.chapterKey(book.id, chapterId)) {
+      throw StateError('章节缺少有效 ID：${chapter.title}');
+    }
+    return chapterId;
+  }
+
+  void _checkResponse(
+    Book book,
+    ChapterTocEntry chapter,
+    int chapterId,
+    PlatformChapterContent result,
+  ) {
+    if (result.chapterId != chapterId || result.bookId != _bookId(book)) {
+      throw StateError('章节不属于当前作品：${chapter.title}');
+    }
   }
 
   int? _bookId(Book book) => PlatformConfig.bookIdOf(
     book.bookUrl.trim().isNotEmpty ? book.bookUrl : book.id,
   );
+}
+
+class _ChapterSession {
+  _ChapterSession.capture()
+    : token = PlatformSession.token,
+      revision = PlatformSession.revision;
+
+  final String token;
+  final int revision;
+
+  void check() {
+    if (PlatformSession.revision != revision ||
+        PlatformSession.token != token) {
+      throw PlatformApiException(409, '登录状态已变化，请重新加载章节');
+    }
+  }
 }

@@ -5,6 +5,7 @@ import 'package:book/model/explore_model.dart';
 import 'package:book/platform/platform_navigation.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
+import 'package:book/view/book/platform_rank_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,6 +58,13 @@ class _ExplorePageState extends ConsumerState<ExplorePage>
           color: dark ? AppColors.textOnDark : AppColors.textPrimary,
         ),
         actions: [
+          IconButton(
+            tooltip: '排行榜',
+            icon: const Icon(Icons.bar_chart_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const PlatformRankPage()),
+            ),
+          ),
           IconButton(
             tooltip: '搜索',
             icon: const Icon(Icons.search),

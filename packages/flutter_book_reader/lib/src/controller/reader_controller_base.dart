@@ -6,6 +6,7 @@ import '../paginator.dart';
 import '../reader_config.dart';
 import '../source/book_source.dart';
 import '../title_page.dart';
+import '../widgets/loading_page.dart';
 
 /// 阅读控制器基类：集中承载可变状态与依赖，供各能力混入读写。
 ///
@@ -52,14 +53,19 @@ abstract class ReaderControllerBase extends ChangeNotifier {
   /// 付费章首页底部解锁块构建器（样式与点击由业务方定义）。
   ReaderChapterLockBuilder? chapterLockBuilder;
 
+  ReaderChapterErrorBuilder? chapterErrorBuilder;
+
   /// 第 [index] 章是否为未解锁付费章（未配置判定则恒为 false）。
   bool chapterLocked(int index) => isChapterLocked?.call(index) ?? false;
 
   /// 当前章是否为未解锁付费章。
   bool get currentChapterLocked => chapterLocked(chapterIndex);
 
-  /// 当前页在整章正文中的起始字符偏移（换字号后据此恢复位置）
+  /// 当前页在渲染块坐标中的起始偏移（用于书签、笔记及内部导航）。
   int charOffset = 0;
+
+  /// 当前进度锚点在原始正文中的偏移。null 表示待解析的渲染块偏移。
+  int? bodyAnchor;
 
   /// 由上一章向前翻入时需定位到最后一页
   bool pendingAtEnd = false;

@@ -3,6 +3,7 @@ import '../reader_config.dart';
 import '../source/book_source.dart';
 import 'chapter_content_mixin.dart';
 import 'chapter_navigation_mixin.dart';
+import 'chapter_offset_map.dart';
 import 'pagination_mixin.dart';
 import 'reader_controller_base.dart';
 import 'vertical_flow_mixin.dart';
@@ -21,12 +22,15 @@ class ReadingController extends ReaderControllerBase
     ReaderConfig? config,
     int startChapter = 0,
     int startCharOffset = 0,
+    int? startBodyOffset,
   })  : _source = source,
         _manifest = manifest,
         _config = config ?? ReaderConfig.instance {
     chapterIndex = startChapter.clamp(0, manifest.chapterCount - 1);
     charOffset = startCharOffset;
+    bodyAnchor = startBodyOffset;
     flowChapters = <int>[chapterIndex];
+    _flipType = _config.flipType;
     _config.addListener(_onConfigChanged);
     prefetchAround(chapterIndex);
   }
@@ -34,6 +38,7 @@ class ReadingController extends ReaderControllerBase
   final BookSource _source;
   final BookManifest _manifest;
   final ReaderConfig _config;
+  late FlipType _flipType;
 
   @override
   BookSource get source => _source;
@@ -45,12 +50,37 @@ class ReadingController extends ReaderControllerBase
   ReaderConfig get config => _config;
 
   /// 当前阅读位置快照，供进度存储保存。
-  ReadingPosition get position =>
-      ReadingPosition(chapterIndex: chapterIndex, charOffset: charOffset);
+  ReadingPosition get position {
+    final ChapterOffsetMap? offsets = offsetsOf(chapterIndex);
+    final int? anchor = bodyAnchor;
+    return ReadingPosition(
+      chapterIndex: chapterIndex,
+      charOffset: onTitlePage || currentChapterLocked
+          ? 0
+          : anchor != null
+              ? (offsets?.clampBodyOffset(anchor) ?? (anchor < 0 ? 0 : anchor))
+              : offsets?.toBody(charOffset) ?? charOffset,
+      isTitlePage: onTitlePage,
+      isLegacyOffset: anchor == null &&
+          offsets == null &&
+          charOffset > 0 &&
+          !onTitlePage &&
+          !currentChapterLocked,
+    );
+  }
+
+  void goToPosition(ReadingPosition position) => loadChapter(
+        position.chapterIndex,
+        charOffset: position.isLegacyOffset ? position.charOffset : 0,
+        bodyOffset: position.isLegacyOffset ? null : position.charOffset,
+        atTitle: position.isTitlePage,
+      );
 
   /// 是否已到全书最后一页（无下一章且停在本章末页 / 空章）。
   bool get isAtBookEnd =>
-      !hasNext && (pages.isEmpty || pageIndex >= pages.length - 1);
+      !onTitlePage &&
+      !hasNext &&
+      (pages.isEmpty || pageIndex >= pages.length - 1);
 
   /// 付费章解锁状态变化后触发重建：重新执行锁定判定、展开已解锁章节。
   /// 分页结果不受锁定影响，无需清缓存，仅通知视图重建。
@@ -85,6 +115,12 @@ class ReadingController extends ReaderControllerBase
   }
 
   void _onConfigChanged() {
+    if (_config.flipType != _flipType) {
+      _flipType = _config.flipType;
+      if (_flipType == FlipType.scrollVertical) {
+        flowChapters = <int>[chapterIndex];
+      }
+    }
     clearPageCache();
     signature = '';
     notifyListeners();

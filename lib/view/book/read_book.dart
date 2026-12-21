@@ -1,16 +1,23 @@
 import 'dart:async';
 
+import 'package:book/common/app_colors.dart';
 import 'package:book/common/app_log.dart';
+import 'package:book/common/pic_widget.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_content_repository.dart';
+import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/novel_content_repository.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/reader/reader_preferences.dart';
 import 'package:book/reader/sample_reader_content.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/paragraph_comment_sheet.dart';
+import 'package:book/view/book/reader_title_page.dart';
+import 'package:book/view/book/subscription_flow.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_book_reader/flutter_book_reader.dart' as reader;
@@ -24,6 +31,8 @@ class ReadBook extends ConsumerStatefulWidget {
     super.key,
     this.reading = false,
     this.chapterIndex,
+    this.chapterId,
+    this.startCharOffset,
     this.api,
   });
 
@@ -34,6 +43,10 @@ class ReadBook extends ConsumerStatefulWidget {
   /// 起始章节索引；为空时按已保存的阅读进度打开。
   final int? chapterIndex;
 
+  /// 从平台目录进入时，优先用稳定 ID 而不是可能已改变的章节序号。
+  final int? chapterId;
+  final int? startCharOffset;
+
   @override
   ConsumerState<ReadBook> createState() => _ReadBookState();
 }
@@ -42,6 +55,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   final _controller = reader.BookReaderController();
   final _commentsRefresh = ValueNotifier<int>(0);
   final _comments = LocalReaderCommentStore();
+  final _subscription = SubscriptionFlow();
   late final _api = widget.api ?? PlatformApi.instance;
   final _paragraphs = <int, List<PlatformParagraph>>{};
   final _paragraphRequests = <int, Future<List<PlatformParagraph>>>{};
@@ -57,6 +71,17 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   Timer? _settingsTimer;
   bool _closing = false;
   bool _canPop = false;
+  Future<PlatformBookDetail?>? _titleDetails;
+
+  bool _canSavePosition() {
+    final position = _controller.position;
+    if (position == null) return false;
+    if (position.isTitlePage) return true;
+    if (_config.flipType == reader.FlipType.scrollVertical) {
+      return _controller.chapterBody(position.chapterIndex) != null;
+    }
+    return _controller.isReady;
+  }
 
   @override
   void initState() {
@@ -72,10 +97,49 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     _progress = PlatformReaderProgressStore(
       source: _source,
       books: ref.read(readerBookRepositoryProvider),
-      canSave: () => _controller.isReady,
+      api: _api,
+      canSave: _canSavePosition,
       onSaved: (progress) {
         if (mounted) shelf.updReadBookProcess(progress);
       },
+    );
+    if (widget.book.sourceUrl == PlatformConfig.sourceUrl) {
+      PlatformSession.changes.addListener(_onSessionChanged);
+    }
+  }
+
+  void _onSessionChanged() {
+    _controller.invalidateChapterContent();
+    _paragraphs.clear();
+    _lastParagraphChapter = null;
+    if (mounted) setState(() => _paragraphCounts = const {});
+  }
+
+  Future<PlatformBookDetail?> _loadTitleDetails() async {
+    final book = widget.book;
+    if (book.sourceUrl != PlatformConfig.sourceUrl) return null;
+    final id = PlatformConfig.bookIdOf(
+      book.bookUrl.trim().isEmpty ? book.id : book.bookUrl,
+    );
+    if (id == null || id <= 0) return null;
+    try {
+      return await _api.book(id);
+    } on PlatformApiException catch (error) {
+      AppLog.w('Reader', 'book details unavailable', error: error);
+      return null;
+    }
+  }
+
+  Widget _buildTitlePage(BuildContext context, reader.ReaderTheme theme) {
+    return FutureBuilder<PlatformBookDetail?>(
+      future: _titleDetails ??= _loadTitleDetails(),
+      builder: (context, snapshot) => ReaderTitlePage(
+        book: widget.book,
+        theme: theme,
+        chapterCount: _controller.chapterCount,
+        detail: snapshot.data,
+        onCatalog: () => unawaited(_controller.openCatalog()),
+      ),
     );
   }
 
@@ -96,8 +160,9 @@ class _ReadBookState extends ConsumerState<ReadBook> {
 
   @override
   void dispose() {
+    PlatformSession.changes.removeListener(_onSessionChanged);
     final position = _controller.position;
-    if (_controller.isReady && position != null) {
+    if (position != null) {
       unawaited(_progress.save(widget.book.id, position));
     }
     _settingsTimer?.cancel();
@@ -114,7 +179,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     _closing = true;
     try {
       final position = _controller.position;
-      if (_controller.isReady && position != null) {
+      if (position != null) {
         await _progress.save(widget.book.id, position);
       }
       await _progress.flush();
@@ -124,26 +189,15 @@ class _ReadBookState extends ConsumerState<ReadBook> {
       if (!shelf.isOnShelf(widget.book.id)) {
         final add = await showDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('加入书架'),
-            content: const Text('将本书加入书架，下次可以继续阅读。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('暂不加入'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('加入书架'),
-              ),
-            ],
-          ),
+          builder: (context) =>
+              _AddToShelfDialog(book: _source.book, readerTheme: _config.theme),
         );
         if (add == null || !mounted) return;
         if (add) {
           await shelf.addBook(_source.book);
         }
       }
+      await _progress.syncBeforeClosing();
       if (!mounted) return;
       setState(() => _canPop = true);
       Navigator.of(context).pop();
@@ -165,6 +219,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   }
 
   void _onPositionChanged(reader.ReadingPosition position) {
+    if (position.isTitlePage) return;
     final chapter = position.chapterIndex;
     if (_lastParagraphChapter == chapter ||
         _controller.chapterBody(chapter) == null) {
@@ -278,11 +333,15 @@ class _ReadBookState extends ConsumerState<ReadBook> {
                   ? () async {
                       final repo =
                           _source.repository as PlatformContentRepository;
+                      final sessionRevision = PlatformSession.revision;
                       final refreshed = await repo.refreshChapter(
                         widget.book,
                         _source.chapters[chapter],
                       );
-                      if (!mounted) return;
+                      if (!mounted ||
+                          PlatformSession.revision != sessionRevision) {
+                        return;
+                      }
                       _controller.replaceChapterBody(chapter, refreshed);
                       _lastParagraphChapter = null;
                       _onPositionChanged(
@@ -392,6 +451,75 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     }
   }
 
+  Widget? _buildChapterError(
+    BuildContext context,
+    reader.ReaderTheme theme,
+    Object error,
+    Future<void> Function() retry,
+  ) {
+    if (error is! PlatformChapterLockedException) return null;
+    final chapter = error.chapter;
+    final canSubscribe = chapter.reason == 'pay' && chapter.price > 0;
+    final needsLogin = chapter.reason == 'login';
+    Future<void> refreshAccess() async {
+      _controller.invalidateChapterErrors(
+        (error) => error is PlatformChapterLockedException,
+      );
+      await retry();
+    }
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.lock_outline, color: theme.subTextColor, size: 32),
+            const SizedBox(height: 16),
+            Text(
+              chapter.chapterTitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.textColor, fontSize: 18),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              chapter.tip.isNotEmpty ? chapter.tip : '当前章节暂不可阅读',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.subTextColor),
+            ),
+            const SizedBox(height: 20),
+            if (canSubscribe || needsLogin)
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: theme.accentColor,
+                ),
+                onPressed: () => _subscription.unlockChapter(
+                  context,
+                  _api,
+                  chapter,
+                  refreshAccess,
+                ),
+                child: Text(
+                  needsLogin ? '登录后阅读' : '订阅本章 · ${chapter.price} 金币',
+                ),
+              ),
+            if (canSubscribe)
+              TextButton(
+                onPressed: () => _subscription.subscribeBook(
+                  context,
+                  _api,
+                  chapter.bookId,
+                  retry: refreshAccess,
+                ),
+                child: const Text('订阅全书 / 补订新增章节'),
+              ),
+            TextButton(onPressed: retry, child: const Text('重新检查阅读权限')),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _message(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -399,6 +527,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
 
   @override
   Widget build(BuildContext context) {
+    final chapterId = widget.chapterId;
     return PopScope(
       canPop: _canPop,
       onPopInvokedWithResult: (didPop, result) {
@@ -421,7 +550,22 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           commentStore: _comments,
           commentsRefresh: _commentsRefresh,
           labels: reader.ReaderLabels.forLanguageCode('zh'),
+          flipMenuTypes: ReaderPreferences.flipTypes,
           startChapter: widget.chapterIndex,
+          resolveStartChapter: chapterId == null
+              ? null
+              : () {
+                  final id = PlatformConfig.chapterKey(
+                    widget.book.id,
+                    chapterId,
+                  );
+                  final index = _source.chapters.indexWhere((c) => c.id == id);
+                  if (index < 0) throw StateError('该章节已不在目录中');
+                  return index;
+                },
+          startCharOffset: widget.startCharOffset,
+          titlePageBuilder: _buildTitlePage,
+          chapterErrorBuilder: _buildChapterError,
           showSystemBarsWithMenu: false,
           onTextAction: (action, selection) {
             unawaited(
@@ -443,6 +587,101 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           onClose: () => unawaited(_close()),
         ),
       ),
+    );
+  }
+}
+
+class _AddToShelfDialog extends StatelessWidget {
+  const _AddToShelfDialog({required this.book, required this.readerTheme});
+
+  final Book book;
+  final reader.ReaderTheme readerTheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette(dark: readerTheme.isDark);
+    final text = Theme.of(context).textTheme;
+    final secondaryInk = Color.alphaBlend(
+      readerTheme.textColor.withValues(alpha: 0.82),
+      readerTheme.panelColor,
+    );
+    return AlertDialog(
+      backgroundColor: readerTheme.panelColor,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      constraints: const BoxConstraints(maxWidth: 360),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+      title: Text(
+        '收藏这本书？',
+        style: text.titleLarge?.copyWith(
+          color: readerTheme.textColor,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: readerTheme.segActiveColor,
+              border: Border.all(color: readerTheme.dividerColor),
+              borderRadius: BorderRadius.circular(AppDimens.cardRadius),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: PicWidget(
+                      book.coverUrl,
+                      width: 42,
+                      height: 56,
+                      radius: 4,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      book.name.trim().isEmpty ? '未知书名' : book.name,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleSmall?.copyWith(
+                        color: readerTheme.textColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '加入书架后，下次可以从这里继续读。',
+            style: text.bodyMedium?.copyWith(color: secondaryInk),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          style: TextButton.styleFrom(foregroundColor: secondaryInk),
+          child: const Text('暂不加入'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: FilledButton.styleFrom(
+            backgroundColor: palette.cta,
+            foregroundColor: palette.onCta,
+          ),
+          child: const Text('加入书架'),
+        ),
+      ],
     );
   }
 }

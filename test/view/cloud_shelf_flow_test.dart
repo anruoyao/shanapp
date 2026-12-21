@@ -59,7 +59,12 @@ void main() {
             InterceptorsWrapper(
               onRequest: (req, handler) {
                 late Map<String, Object?> data;
-                if (unavailable) {
+                if (req.queryParameters['r'] == 'books') {
+                  data = {
+                    'code': 0,
+                    'data': {'list': []},
+                  };
+                } else if (unavailable) {
                   data = {'code': 503, 'msg': '暂时无法同步书架'};
                 } else if (req.method == 'POST') {
                   final changes = (req.data as Map)['changes'] as List;
@@ -108,7 +113,7 @@ void main() {
             navigatorObservers: [BotToastNavigatorObserver()],
             onGenerateRoute: router.generator,
             home: Scaffold(
-              body: const BookShelf(),
+              body: BookShelf(api: api),
               floatingActionButton: Builder(
                 builder: (context) => Column(
                   mainAxisSize: MainAxisSize.min,
@@ -146,7 +151,13 @@ void main() {
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
       expect(find.text('云书架已同步'), findsOneWidget);
-      expect(find.text('海风试读'), findsOneWidget);
+      final guide = find.text('每日导读');
+      expect(guide, findsOneWidget);
+      expect(
+        tester.getBottomLeft(guide).dy,
+        lessThan(tester.getTopLeft(find.text('搜索书架或全网书籍')).dy),
+      );
+      expect(find.text('海风试读'), findsNWidgets(2));
       expect(find.text('未开始阅读'), findsOneWidget);
 
       await tester.tap(find.text('打开详情'));

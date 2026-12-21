@@ -155,7 +155,8 @@ void main() {
     // 连续滚动里章末组件跟在该章正文之后，向下滚即可看到
     for (int i = 0; i < 30; i++) {
       if (find.text('第 1 章末').evaluate().isNotEmpty) break;
-      await tester.fling(find.byType(ListView), const Offset(0, -600), 1500);
+      await tester.fling(
+          find.byType(CustomScrollView), const Offset(0, -600), 1500);
       await tester.pumpAndSettle();
     }
     expect(find.text('第 1 章末'), findsOneWidget);

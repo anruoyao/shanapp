@@ -1,7 +1,32 @@
 import 'package:flutter/material.dart';
 
+import '../controller/reading_controller.dart';
 import '../reader_labels.dart';
 import '../reader_theme.dart';
+
+/// Builds a replacement for a chapter loading error, or returns null to use
+/// the default error view. [retry] reloads the same chapter.
+typedef ReaderChapterErrorBuilder = Widget? Function(
+  BuildContext context,
+  ReaderTheme theme,
+  Object error,
+  Future<void> Function() retry,
+);
+
+Widget? buildChapterError(
+  BuildContext context,
+  ReadingController controller,
+  int index,
+) {
+  final error = controller.errorOf(index);
+  if (error == null) return null;
+  return controller.chapterErrorBuilder?.call(
+    context,
+    controller.config.theme,
+    error,
+    () => controller.retry(index),
+  );
+}
 
 /// 章节加载中 / 加载失败的占位页（主题自适应，失败时可重试）。
 class ReaderStatusPage extends StatelessWidget {

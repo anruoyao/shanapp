@@ -24,7 +24,6 @@ class SampleReaderContent implements NovelContentRepository {
     category: '本地示例',
     sourceUrl: sourceUrl,
     originName: '本地示例',
-    readingChapter: _titles.first,
     latestChapter: _titles.last,
   );
 

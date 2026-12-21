@@ -3,14 +3,20 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:book/common/app_colors.dart';
 import 'package:book/common/pic_widget.dart';
-import 'package:book/data/repositories/book_repository.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/entity/book_info.dart';
 import 'package:book/platform/platform_api.dart';
-import 'package:book/route/routes.dart';
+import 'package:book/platform/platform_book_support.dart';
+import 'package:book/platform/platform_config.dart';
+import 'package:book/platform/platform_rewards.dart';
 import 'package:book/platform/platform_session.dart';
-import 'package:book/view/person/profile_page.dart';
+import 'package:book/reader/platform_reader_progress_store.dart';
+import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
+import 'package:book/view/book/book_character_strip.dart';
+import 'package:book/view/book/book_support_page.dart';
+import 'package:book/view/book/subscription_flow.dart';
+import 'package:book/view/person/profile_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:bot_toast/bot_toast.dart';
@@ -21,11 +27,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:readmore/readmore.dart';
 import 'package:remixicon/remixicon.dart';
 
-/// 书籍详情：对齐 WAP 的扁平白底信息流 + 底部听书 / 阅读双按钮。
+/// 书籍详情：先展示作品与编辑信息，底部保留阅读入口。
 class BookDetail extends ConsumerStatefulWidget {
   final BookInfo _bookInfo;
 
-  const BookDetail(this._bookInfo, {super.key});
+  const BookDetail(this._bookInfo, {super.key, this.api});
+
+  final PlatformApi? api;
 
   @override
   ConsumerState<BookDetail> createState() => _BookDetailState();
@@ -33,6 +41,11 @@ class BookDetail extends ConsumerStatefulWidget {
 
 class _BookDetailState extends ConsumerState<BookDetail> {
   late Book book;
+  late Future<bool> _readingProgress;
+  PlatformAccount? _progressAccount;
+  bool _openingReader = false;
+  final _subscription = SubscriptionFlow();
+  PlatformBookSupport? _updatedSupport;
   final _commentController = TextEditingController();
 
   @override
@@ -47,10 +60,34 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   void initState() {
     super.initState();
     book = info.toBook();
+    _loadReadingProgress();
+  }
+
+  @override
+  void didUpdateWidget(covariant BookDetail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    book = info.toBook();
+    if (oldWidget._bookInfo.id != info.id || oldWidget.api != widget.api) {
+      _updatedSupport = null;
+      _loadReadingProgress();
+    }
+  }
+
+  void _loadReadingProgress() {
+    _progressAccount = PlatformSession.account;
+    _readingProgress = PlatformReaderProgressStore.hasProgress(
+      book.id,
+      api: widget.api,
+      books: _progressAccount == null
+          ? ref.read(readerBookRepositoryProvider)
+          : null,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_progressAccount != PlatformSession.account) _loadReadingProgress();
+    final support = _updatedSupport ?? info.support;
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -80,21 +117,30 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                   inShelf: ref.watch(shelfModelProvider).inShelf(info.id),
                   signed: info.signed,
                   onShelf: _toggleShelf,
-                  onSubscribe: _comingSoon,
+                  onSubscribe: _subscribeBook,
                   onCatalog: _openChapters,
                 ),
               ),
+              if (info.editorName.trim().isNotEmpty ||
+                  info.teamName.trim().isNotEmpty)
+                _EditorialBinding(info: info, palette: p),
               _IntroSection(info: info, palette: p),
+              _CatalogPreview(info: info, palette: p, onTap: _openChapters),
+              BookCharacterStrip(characters: info.characters),
+              if (support != null) ...[
+                const SizedBox(height: 8),
+                _EngagementSection(
+                  palette: p,
+                  support: support,
+                  onSupport: _openSupport,
+                ),
+              ],
               const SizedBox(height: 8),
-              _EngagementSection(
-                palette: p,
-                recommendationCount: info.recommendationCount,
-                onNotice: _comingSoon,
-              ),
-              const SizedBox(height: 8),
-              _AuthorSection(info: info, palette: p, onCatalog: _openChapters),
-              const SizedBox(height: 8),
-              _FansSection(palette: p),
+              _AuthorSection(info: info, palette: p),
+              if (support != null && support.tipCoins != null) ...[
+                const SizedBox(height: 8),
+                _FansSection(palette: p, support: support),
+              ],
               const SizedBox(height: 8),
               _RedPacketSection(palette: p, onTap: _comingSoon),
               const SizedBox(height: 8),
@@ -107,32 +153,79 @@ class _BookDetailState extends ConsumerState<BookDetail> {
             ],
           ),
         ),
-        bottomNavigationBar: _BottomBar(
-          palette: p,
-          bottomInset: bottomInset,
-          onListen: _comingSoon,
-          onRead: _openRead,
+        bottomNavigationBar: FutureBuilder<bool>(
+          future: _readingProgress,
+          builder: (context, snapshot) => _BottomBar(
+            palette: p,
+            bottomInset: bottomInset,
+            hasProgress: snapshot.connectionState == ConnectionState.done
+                ? snapshot.data == true
+                : PlatformReaderProgressStore.hasCachedProgress(
+                    book.id,
+                    book: book,
+                  ),
+            onListen: _comingSoon,
+            onRead: _openRead,
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _openSupport(PlatformTicket? ticket) async {
+    final bookId = PlatformConfig.bookIdOf(info.id);
+    if (bookId == null || bookId <= 0) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => BookSupportPage(
+          api: widget.api ?? PlatformApi.instance,
+          bookId: bookId,
+          title: info.name,
+          ticket: ticket,
+          onUpdated: (updated) {
+            if (mounted && PlatformConfig.bookIdOf(info.id) == bookId) {
+              setState(() => _updatedSupport = updated);
+            }
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   void _toggleShelf() {
     ref.read(shelfModelProvider).modifyShelf(book);
   }
 
+  Future<void> _subscribeBook() async {
+    final bookId = PlatformConfig.bookIdOf(
+      book.bookUrl.trim().isNotEmpty ? book.bookUrl : book.id,
+    );
+    if (bookId == null || bookId <= 0) return;
+    if (!info.paidBook) {
+      BotToast.showText(text: '本书免费阅读');
+      return;
+    }
+    await _subscription.subscribeBook(
+      context,
+      widget.api ?? PlatformApi.instance,
+      bookId,
+    );
+  }
+
   void _comingSoon() {
     BotToast.showText(text: '该功能暂未开放，敬请期待');
   }
 
-  void _openAccount() {
+  Future<void> _openAccount() async {
     if (PlatformSession.isLoggedIn) {
-      Navigator.of(
+      await Navigator.of(
         context,
       ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
     } else {
-      Routes.navigateTo(context, Routes.login);
+      await Routes.navigateTo(context, Routes.login);
     }
+    if (mounted) setState(_loadReadingProgress);
   }
 
   void _submitComment() {
@@ -149,21 +242,27 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   }
 
   Future<void> _openRead() async {
-    Book? b = await BookRepository.instance.getById(book.id);
-    if (!mounted) return;
-    Routes.navigateTo(
-      context,
-      Routes.read,
-      params: {'read': jsonEncode(b ?? book)},
-    );
+    if (_openingReader) return;
+    _openingReader = true;
+    try {
+      await Routes.navigateTo(
+        context,
+        Routes.read,
+        params: {'read': jsonEncode(book)},
+      );
+    } finally {
+      _openingReader = false;
+      if (mounted) setState(_loadReadingProgress);
+    }
   }
 
-  void _openChapters() {
-    Routes.navigateTo(
+  Future<void> _openChapters() async {
+    await Routes.navigateTo(
       context,
       Routes.chapters,
       params: {'chapters': jsonEncode(info)},
     );
+    if (mounted) setState(_loadReadingProgress);
   }
 
   String _displayText(String? s, {String fallback = ''}) {
@@ -179,9 +278,10 @@ class _BookDetailState extends ConsumerState<BookDetail> {
 
 /// 平台书籍详情入口：点击后立即进入页面，接口返回前展示骨架屏。
 class PlatformBookDetailPage extends StatefulWidget {
-  const PlatformBookDetailPage({super.key, required this.bookId});
+  const PlatformBookDetailPage({super.key, required this.bookId, this.api});
 
   final int bookId;
+  final PlatformApi? api;
 
   @override
   State<PlatformBookDetailPage> createState() => _PlatformBookDetailPageState();
@@ -204,7 +304,9 @@ class _PlatformBookDetailPageState extends State<PlatformBookDetailPage> {
       _error = null;
     });
     try {
-      final detail = await PlatformApi.instance.book(widget.bookId);
+      final detail = await (widget.api ?? PlatformApi.instance).book(
+        widget.bookId,
+      );
       if (!mounted) return;
       setState(() {
         _info = detail.toBookInfo();
@@ -228,7 +330,7 @@ class _PlatformBookDetailPageState extends State<PlatformBookDetailPage> {
   @override
   Widget build(BuildContext context) {
     final info = _info;
-    if (info != null) return BookDetail(info);
+    if (info != null) return BookDetail(info, api: widget.api);
 
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -342,22 +444,18 @@ class _BookDetailSkeleton extends StatelessWidget {
           // 操作栏
           Container(
             color: p.sheet,
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: Container(
-              height: 58,
-              decoration: BoxDecoration(
-                border: Border.all(color: p.hairline),
-                borderRadius: BorderRadius.circular(4),
-              ),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: SizedBox(
+              height: 44,
               child: Row(
                 children: [
                   for (var i = 0; i < 4; i++)
                     const Expanded(
-                      child: Column(
+                      child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 4,
                         children: [
-                          SkeletonBox(width: 20, height: 20, radius: 10),
-                          SizedBox(height: 5),
+                          SkeletonBox(width: 16, height: 16, radius: 4),
                           SkeletonBox(width: 24, height: 10),
                         ],
                       ),
@@ -731,7 +829,7 @@ class _BookHeader extends StatelessWidget {
     final update = _shortDate(info.updatedAt);
     final tags = info.tags.isEmpty ? [category] : info.tags;
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -759,9 +857,9 @@ class _BookHeader extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: 20,
                         height: 1.35,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                         color: p.ink,
                       ),
                     ),
@@ -852,103 +950,95 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
+    final selectedColor =
+        Theme.of(context).bottomNavigationBarTheme.selectedItemColor ?? p.ink;
     final items = [
-      _ActionItem(
+      _ActionCell(
         icon: inShelf ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
         label: inShelf ? '已收藏' : '收藏',
-        tint: inShelf ? p.accent : p.ink,
+        tint: inShelf ? selectedColor : p.ink,
         onTap: onShelf,
       ),
-      _ActionItem(
+      _ActionCell(
         icon: RemixIcons.bookmark_2_line,
         label: '订阅',
         tint: p.ink,
         onTap: onSubscribe,
       ),
-      _ActionItem(
+      _ActionCell(
         icon: RemixIcons.list_unordered,
         label: '目录',
         tint: p.ink,
         onTap: onCatalog,
       ),
       if (signed)
-        _ActionItem(
-          icon: RemixIcons.file_list_3_fill,
+        _ActionCell(
+          icon: RemixIcons.file_list_3_line,
           label: '签约作品',
-          tint: p.ink,
-          onTap: null,
+          tint: p.inkSecondary,
         ),
     ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: p.sheet.withValues(alpha: 0.7),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Material(
+        color: p.sheet.withValues(alpha: 0.7),
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: p.cardBorder),
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(
-            children: [
-              for (final item in items)
-                Expanded(child: _ActionCell(item: item)),
-            ],
-          ),
-        ),
+        child: Row(children: [for (final item in items) Expanded(child: item)]),
       ),
     );
   }
 }
 
-class _ActionItem {
-  const _ActionItem({
+class _ActionCell extends StatelessWidget {
+  const _ActionCell({
     required this.icon,
     required this.label,
     required this.tint,
-    required this.onTap,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
   final Color tint;
   final VoidCallback? onTap;
-}
-
-class _ActionCell extends StatelessWidget {
-  const _ActionCell({required this.item});
-
-  final _ActionItem item;
 
   @override
   Widget build(BuildContext context) {
     final content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 74),
+      constraints: const BoxConstraints(minHeight: 44),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Column(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
+        child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
           children: [
-            Icon(item.icon, size: 30, color: item.tint),
-            const SizedBox(height: 3),
-            Text(
-              item.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                height: 1.5,
-                color: item.tint,
+            Icon(icon, size: 16, color: tint),
+            Flexible(
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: tint,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ),
       ),
     );
-    final onTap = item.onTap;
-    if (onTap == null) return content;
-    return Pressable(onTap: onTap, scale: 0.94, haptic: false, child: content);
+    final action = onTap;
+    if (action == null) return content;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: action,
+        borderRadius: BorderRadius.circular(8),
+        child: content,
+      ),
+    );
   }
 }
 
@@ -968,10 +1058,12 @@ class _IntroSection extends StatelessWidget {
     final desc = info.description.trim();
     return Container(
       color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _SectionTitle(text: '作品简介', palette: p),
+          const SizedBox(height: 8),
           if (desc.isEmpty)
             Text(
               '暂无作品简介。',
@@ -1003,131 +1095,226 @@ class _IntroSection extends StatelessWidget {
   }
 }
 
-class _EngagementSection extends StatelessWidget {
-  const _EngagementSection({
-    required this.palette,
-    required this.recommendationCount,
-    required this.onNotice,
-  });
+class _EditorialBinding extends StatelessWidget {
+  const _EditorialBinding({required this.info, required this.palette});
 
+  final BookInfo info;
   final AppPalette palette;
-  final int recommendationCount;
-  final VoidCallback onNotice;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final icons = [
-      (RemixIcons.ticket_2_line, '—', '月票'),
-      (RemixIcons.vip_crown_line, '—', '打赏'),
-      (RemixIcons.medal_line, '$recommendationCount', '推荐'),
-      (RemixIcons.timer_line, '—', '催更'),
-    ];
-    return Container(
+    final editor = info.editorName.trim();
+    final team = info.teamName.trim();
+    const iconSize = 38.0;
+    return ColoredBox(
       color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
-      child: Column(
-        children: [
-          Row(
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: p.sectionAccent.withValues(alpha: p.dark ? 0.12 : 0.06),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          spacing: 10,
+          children: [
+            Container(
+              width: iconSize,
+              height: iconSize,
+              decoration: BoxDecoration(
+                color: p.sectionAccent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                RemixIcons.quill_pen_line,
+                size: 20,
+                color: p.sectionAccent,
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Text(
+                    editor.isEmpty ? '编辑团队' : '本书编辑',
+                    style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                  ),
+                  Text(
+                    editor.isEmpty ? team : editor,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink,
+                    ),
+                  ),
+                  if (editor.isNotEmpty && team.isNotEmpty)
+                    Text(
+                      '编辑团队 · $team',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CatalogPreview extends StatelessWidget {
+  const _CatalogPreview({
+    required this.info,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final BookInfo info;
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final latest = info.latestChapter.trim();
+    final status = info.status.trim();
+    final update = _shortDate(info.updatedAt);
+    return Material(
+      color: p.sheet,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: p.hairline)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Row(
+            spacing: 10,
             children: [
-              Icon(RemixIcons.award_fill, size: 36, color: p.gold),
-              const SizedBox(width: 8),
+              Icon(RemixIcons.list_unordered, size: 20, color: p.sectionAccent),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 5,
                   children: [
-                    Text('书籍荣誉', style: TextStyle(fontSize: 14, color: p.ink)),
                     Text(
-                      '暂无荣誉',
-                      style: TextStyle(fontSize: 11, color: p.inkTertiary),
+                      '查看目录',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: p.ink,
+                      ),
+                    ),
+                    if (latest.isNotEmpty)
+                      Text(
+                        '最新 · $latest',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: p.inkSecondary),
+                      ),
+                    Text(
+                      [
+                        if (info.chapterCount > 0) '共${info.chapterCount}章',
+                        if (status.isNotEmpty) status,
+                        if (update.isNotEmpty) '$update 更新',
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
                     ),
                   ],
                 ),
               ),
-              Container(width: 1, height: 54, color: p.hairline),
-              const SizedBox(width: 10),
-              Icon(RemixIcons.user_3_fill, size: 30, color: p.inkTertiary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('角色卡', style: TextStyle(fontSize: 12, color: p.ink)),
-                    Text(
-                      '暂无角色资料',
-                      style: TextStyle(fontSize: 10, color: p.inkTertiary),
-                    ),
-                  ],
-                ),
-              ),
-              Pressable(
-                onTap: onNotice,
-                haptic: false,
-                child: Column(
-                  children: [
-                    Text(
-                      '更多角色',
-                      style: TextStyle(fontSize: 10, color: p.inkSecondary),
-                    ),
-                    Icon(
-                      CupertinoIcons.chevron_right,
-                      size: 12,
-                      color: p.inkTertiary,
-                    ),
-                  ],
-                ),
+              Icon(
+                CupertinoIcons.chevron_right,
+                size: 14,
+                color: p.inkSecondary,
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              for (final (icon, count, label) in icons)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: Pressable(
-                      onTap: onNotice,
-                      haptic: false,
-                      child: Container(
-                        height: 74,
-                        decoration: BoxDecoration(
-                          color: p.fill,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(icon, size: 19, color: p.inkSecondary),
-                            const SizedBox(height: 6),
-                            Text(
-                              '$count $label',
-                              style: TextStyle(fontSize: 12, color: p.ink),
+        ),
+      ),
+    );
+  }
+}
+
+class _EngagementSection extends StatelessWidget {
+  const _EngagementSection({
+    required this.palette,
+    required this.support,
+    required this.onSupport,
+  });
+
+  final AppPalette palette;
+  final PlatformBookSupport support;
+  final ValueChanged<PlatformTicket?> onSupport;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final actions = [
+      for (final ticket in PlatformTicket.values)
+        if (support.tickets[ticket] case final count?)
+          (
+            ticket,
+            '投${ticket.label}',
+            '${ticket == PlatformTicket.monthly ? '本月' : '累计'} $count 张',
+          ),
+      if (support.tipCoins case final coins?) (null, '打赏', '累计 $coins 金币'),
+    ];
+    return ColoredBox(
+      color: p.sheet,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('支持作品', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (ticket, label, total) in actions)
+                  OutlinedButton(
+                    onPressed: () => onSupport(ticket),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(label),
+                          Text(
+                            total,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.inkSecondary,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 class _AuthorSection extends StatelessWidget {
-  const _AuthorSection({
-    required this.info,
-    required this.palette,
-    required this.onCatalog,
-  });
+  const _AuthorSection({required this.info, required this.palette});
 
   final BookInfo info;
   final AppPalette palette;
-  final VoidCallback onCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -1135,9 +1322,14 @@ class _AuthorSection extends StatelessWidget {
     return Container(
       color: p.sheet,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 13, 12, 13),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: _SectionTitle(text: '关于作者', palette: p),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
             child: Row(
               children: [
                 Expanded(
@@ -1196,165 +1388,40 @@ class _AuthorSection extends StatelessWidget {
               ],
             ),
           ),
-          Divider(height: 1, color: p.hairline),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
-            child: Row(
-              children: [
-                _PersonLabel(
-                  title: '本书编辑',
-                  name: info.editorName.isEmpty ? '暂无公开资料' : info.editorName,
-                  palette: p,
-                ),
-                Container(width: 1, height: 34, color: p.hairline),
-                _PersonLabel(
-                  title: '编辑团队',
-                  name: info.teamName.isEmpty ? '暂无团队资料' : info.teamName,
-                  palette: p,
-                ),
-              ],
-            ),
-          ),
-          Pressable(
-            onTap: onCatalog,
-            haptic: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 13, 12, 13),
-              child: Row(
-                children: [
-                  Text('目录', style: TextStyle(fontSize: 16, color: p.ink)),
-                  const Spacer(),
-                  Text(
-                    '${info.chapterCount}章 · ${info.status.isEmpty ? '连载' : info.status}',
-                    style: TextStyle(fontSize: 12, color: p.inkTertiary),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_right,
-                    size: 13,
-                    color: p.inkTertiary,
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
-}
-
-class _PersonLabel extends StatelessWidget {
-  const _PersonLabel({
-    required this.title,
-    required this.name,
-    required this.palette,
-  });
-
-  final String title;
-  final String name;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(fontSize: 13, color: palette.inkSecondary),
-                ),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: palette.inkTertiary),
-                ),
-              ],
-            ),
-          ),
-          Icon(RemixIcons.user_3_fill, size: 28, color: palette.inkTertiary),
-        ],
-      ),
-    ),
-  );
 }
 
 class _FansSection extends StatelessWidget {
-  const _FansSection({required this.palette});
+  const _FansSection({required this.palette, required this.support});
 
   final AppPalette palette;
+  final PlatformBookSupport support;
 
   @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 13, 12, 16),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Text('粉丝贡献榜', style: TextStyle(fontSize: 14, color: p.ink)),
-              const Spacer(),
-              Text(
-                '暂无贡献记录',
-                style: TextStyle(fontSize: 10, color: p.inkTertiary),
-              ),
-            ],
+  Widget build(BuildContext context) => Material(
+    color: palette.sheet,
+    child: ExpansionTile(
+      title: const Text('粉丝贡献榜'),
+      subtitle: support.fans.isEmpty ? const Text('暂无打赏记录') : null,
+      initiallyExpanded: true,
+      children: [
+        for (final (index, fan) in support.fans.indexed)
+          ListTile(
+            dense: true,
+            leading: Text('${index + 1}'),
+            title: Text(
+              fan.nickname,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Text('${fan.coins} 金币'),
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              for (var i = 0; i < 3; i++)
-                Expanded(
-                  child: Column(
-                    children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Icon(
-                            RemixIcons.user_3_fill,
-                            size: 42,
-                            color: p.inkTertiary,
-                          ),
-                          Positioned(
-                            top: -5,
-                            left: -4,
-                            child: Icon(
-                              RemixIcons.vip_crown_fill,
-                              size: 18,
-                              color: [
-                                const Color(0xFFBACEDA),
-                                const Color(0xFFF5CE56),
-                                const Color(0xFFCFA675),
-                              ][i],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '虚位以待',
-                        style: TextStyle(fontSize: 11, color: p.inkSecondary),
-                      ),
-                      Text(
-                        '暂无贡献',
-                        style: TextStyle(fontSize: 10, color: p.inkTertiary),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+      ],
+    ),
+  );
 }
 
 class _RedPacketSection extends StatelessWidget {
@@ -1549,12 +1616,14 @@ class _BottomBar extends StatelessWidget {
   const _BottomBar({
     required this.palette,
     required this.bottomInset,
+    required this.hasProgress,
     required this.onListen,
     required this.onRead,
   });
 
   final AppPalette palette;
   final double bottomInset;
+  final bool hasProgress;
   final VoidCallback onListen;
   final VoidCallback onRead;
 
@@ -1600,7 +1669,7 @@ class _BottomBar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(22),
                 ),
                 child: Text(
-                  '立即阅读',
+                  hasProgress ? '继续阅读' : '开始阅读',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w500,

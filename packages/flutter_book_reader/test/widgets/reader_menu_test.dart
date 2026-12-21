@@ -151,7 +151,7 @@ void main() {
       await tester.tap(find.text(ReaderLabels.chinese.flipVertical));
       await tester.pumpAndSettle();
       expect(ReaderConfig.instance.flipType, FlipType.scrollVertical);
-      expect(find.byType(ListView), findsWidgets, reason: '应切换为纵向滚动视图');
+      expect(find.byType(CustomScrollView), findsWidgets, reason: '应切换为纵向滚动视图');
     });
 
     testWidgets('设置面板里有「自动翻页」入口，点击后关菜单并开始自动阅读', (WidgetTester tester) async {

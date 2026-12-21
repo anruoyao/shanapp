@@ -268,11 +268,21 @@ class Paginator {
 }
 
 /// 将纯文本拆成阅读器实际渲染的非空段落。
-List<String> readerParagraphsOf(String body) => body
-    .split('\n')
-    .map((String line) =>
-        line.replaceFirst(_readerLeadingIndent, '').trimRight())
-    .where((String line) => line.isNotEmpty)
-    .toList(growable: false);
+List<String> readerParagraphsOf(String body) => List<String>.of(
+      readerParagraphRanges(body)
+          .map(((int, String) paragraph) => paragraph.$2),
+      growable: false,
+    );
+
+/// UTF-16 starts in the source body paired with the visible paragraph text.
+Iterable<(int, String)> readerParagraphRanges(String body) sync* {
+  int lineStart = 0;
+  for (final String line in body.split('\n')) {
+    final int leading = _readerLeadingIndent.matchAsPrefix(line)?.end ?? 0;
+    final String text = line.substring(leading).trimRight();
+    if (text.isNotEmpty) yield (lineStart + leading, text);
+    lineStart += line.length + 1;
+  }
+}
 
 final RegExp _readerLeadingIndent = RegExp(r'^[　\s]+');

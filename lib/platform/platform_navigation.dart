@@ -7,10 +7,14 @@ import 'package:flutter/material.dart';
 /// 进入平台书籍详情（首页 / 书单页共用）。
 ///
 /// 页面立即推入并展示骨架屏，详情数据由页面自身拉取。
-Future<void> openPlatformBookDetail(BuildContext context, int bookId) async {
+Future<void> openPlatformBookDetail(
+  BuildContext context,
+  int bookId, {
+  PlatformApi? api,
+}) async {
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => PlatformBookDetailPage(bookId: bookId),
+      builder: (_) => PlatformBookDetailPage(bookId: bookId, api: api),
     ),
   );
 }
