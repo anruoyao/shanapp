@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_book_reader/flutter_book_reader.dart';
 import 'package:flutter_book_reader/src/controller/chapter_content_mixin.dart';
 import 'package:flutter_book_reader/src/controller/reading_controller.dart';
@@ -74,6 +76,55 @@ void main() {
     expect(c.isLoaded(0), isTrue);
   });
 
+  test('access change refreshes active and adjacent failed chapters', () async {
+    final FakeBookSource source = FakeBookSource(chapters: 4)
+      ..failing.addAll(<int>{0, 1, 2, 3});
+    final ReadingController c = ReadingController(
+      source: source,
+      manifest: await source.loadManifest(),
+      startChapter: 1,
+    );
+    addTearDown(c.dispose);
+    await Future<void>.delayed(Duration.zero);
+    await c.ensureLoaded(3);
+    expect(<int>[0, 1, 2, 3].every(c.hasError), isTrue);
+
+    source.failing.clear();
+    c.invalidateChapterErrors((Object error) => error is Exception);
+    await Future<void>.delayed(Duration.zero);
+    expect(<int>[0, 1, 2].every(c.isLoaded), isTrue);
+    expect(c.hasError(3), isFalse);
+    expect(c.isLoaded(3), isFalse, reason: 'far chapters load on demand');
+    await c.ensureLoaded(3);
+    expect(c.isLoaded(3), isTrue);
+  });
+
+  test('account invalidation clears content and discards old pending reads',
+      () async {
+    final _PendingAccountSource source = _PendingAccountSource();
+    final ReadingController c = ReadingController(
+      source: source,
+      manifest: await source.loadManifest(),
+    );
+    addTearDown(c.dispose);
+    await Future<void>.delayed(Duration.zero);
+    expect(c.bodyOf(0), 'old account');
+    c.updateViewport(viewport, TextScaler.noScaling);
+    expect(c.pages, isNotEmpty);
+    expect(c.isLoading(1), isTrue);
+
+    source.newAccount = true;
+    c.invalidateChapterContent();
+    expect(c.bodyOf(0), isNull);
+    expect(c.pages, isEmpty);
+    await Future<void>.delayed(Duration.zero);
+    expect(c.bodyOf(0), 'new account');
+    expect(c.bodyOf(1), 'new account');
+    source.oldBody.complete('late private body');
+    await Future<void>.delayed(Duration.zero);
+    expect(c.bodyOf(1), 'new account');
+  });
+
   test('缓存有上限，远处章节被淘汰', () async {
     final FakeBookSource source = FakeBookSource(chapters: 40);
     final BookManifest manifest = await source.loadManifest();
@@ -109,4 +160,18 @@ void main() {
     c.updateViewport(viewport, const TextScaler.linear(1.6));
     expect(c.pages.length, greaterThan(base), reason: '放大字体后页数应增加');
   });
+}
+
+class _PendingAccountSource extends FakeBookSource {
+  _PendingAccountSource() : super(chapters: 2);
+
+  final Completer<String> oldBody = Completer<String>();
+  bool newAccount = false;
+
+  @override
+  Future<String> loadChapterBody(int index) async {
+    if (newAccount) return 'new account';
+    if (index == 1) return oldBody.future;
+    return 'old account';
+  }
 }

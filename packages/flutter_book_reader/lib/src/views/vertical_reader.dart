@@ -5,6 +5,7 @@ import '../chapter_end.dart';
 import '../controller/chapter_offset_map.dart';
 import '../paginator.dart';
 import '../reader_labels.dart';
+import '../widgets/loading_page.dart';
 import '../widgets/page_frame.dart';
 import 'reader_mode_view.dart';
 
@@ -514,6 +515,8 @@ class _VerticalReaderState extends ReaderModeViewState<VerticalReader>
       );
     }
     if (controller.hasError(idx)) {
+      final error = buildChapterError(context, controller, idx);
+      if (error != null) return error;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Row(

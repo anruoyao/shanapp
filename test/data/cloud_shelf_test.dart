@@ -49,6 +49,14 @@ void main() {
         'id': 'cached',
         'book_id': 'shbook:5',
         'body': '缓存正文',
+        'has_body': 1,
+        'pages_json': 'private pages',
+      });
+      await old.insert('chapters', {
+        'id': 'local-cached',
+        'book_id': 'sample',
+        'body': '本地正文',
+        'has_body': 1,
       });
       await old.execute('DROP TABLE shelf_entries');
       await old.execute('ALTER TABLE books DROP COLUMN status');
@@ -58,7 +66,7 @@ void main() {
       final db = await ReaderDatabase.openAt(path, factory: databaseFactoryFfi);
       addTearDown(db.close);
       final books = BookRepository(database: Future.value(db));
-      expect(await db.getVersion(), 4);
+      expect(await db.getVersion(), 5);
       expect(
         (await books.getShelf(0)).map((book) => book.id),
         unorderedEquals(['shbook:5', 'sample', 'shbook:invalid']),
@@ -75,7 +83,15 @@ void main() {
       );
       expect((await books.getById('shbook:5'))!.chapterIndex, 7);
       expect((await books.getById('shbook:5'))!.pageIndex, 3);
-      expect((await db.query('chapters')).single['body'], '缓存正文');
+      final chapters = await db.query('chapters');
+      final platform = chapters.singleWhere((row) => row['id'] == 'cached');
+      expect(platform['body'], isEmpty);
+      expect(platform['has_body'], 0);
+      expect(platform['pages_json'], isNull);
+      expect(
+        chapters.singleWhere((row) => row['id'] == 'local-cached')['body'],
+        '本地正文',
+      );
       expect((await books.getById('shbook:5'))!.status, isEmpty);
       await books.applyCloudShelf(100, [_book(5)..status = '完结']);
       expect(

@@ -15,6 +15,7 @@ import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/book_character_strip.dart';
 import 'package:book/view/book/book_support_page.dart';
+import 'package:book/view/book/subscription_flow.dart';
 import 'package:book/view/person/profile_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
@@ -26,7 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:readmore/readmore.dart';
 import 'package:remixicon/remixicon.dart';
 
-/// 书籍详情：对齐 WAP 的扁平白底信息流 + 底部听书 / 阅读双按钮。
+/// 书籍详情：先展示作品与编辑信息，底部保留阅读入口。
 class BookDetail extends ConsumerStatefulWidget {
   final BookInfo _bookInfo;
 
@@ -43,6 +44,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   late Future<bool> _readingProgress;
   PlatformAccount? _progressAccount;
   bool _openingReader = false;
+  final _subscription = SubscriptionFlow();
   PlatformBookSupport? _updatedSupport;
   final _commentController = TextEditingController();
 
@@ -115,11 +117,15 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                   inShelf: ref.watch(shelfModelProvider).inShelf(info.id),
                   signed: info.signed,
                   onShelf: _toggleShelf,
-                  onSubscribe: _comingSoon,
+                  onSubscribe: _subscribeBook,
                   onCatalog: _openChapters,
                 ),
               ),
+              if (info.editorName.trim().isNotEmpty ||
+                  info.teamName.trim().isNotEmpty)
+                _EditorialBinding(info: info, palette: p),
               _IntroSection(info: info, palette: p),
+              _CatalogPreview(info: info, palette: p, onTap: _openChapters),
               BookCharacterStrip(characters: info.characters),
               if (support != null) ...[
                 const SizedBox(height: 8),
@@ -130,7 +136,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                 ),
               ],
               const SizedBox(height: 8),
-              _AuthorSection(info: info, palette: p, onCatalog: _openChapters),
+              _AuthorSection(info: info, palette: p),
               if (support != null && support.tipCoins != null) ...[
                 const SizedBox(height: 8),
                 _FansSection(palette: p, support: support),
@@ -189,6 +195,22 @@ class _BookDetailState extends ConsumerState<BookDetail> {
 
   void _toggleShelf() {
     ref.read(shelfModelProvider).modifyShelf(book);
+  }
+
+  Future<void> _subscribeBook() async {
+    final bookId = PlatformConfig.bookIdOf(
+      book.bookUrl.trim().isNotEmpty ? book.bookUrl : book.id,
+    );
+    if (bookId == null || bookId <= 0) return;
+    if (!info.paidBook) {
+      BotToast.showText(text: '本书免费阅读');
+      return;
+    }
+    await _subscription.subscribeBook(
+      context,
+      widget.api ?? PlatformApi.instance,
+      bookId,
+    );
   }
 
   void _comingSoon() {
@@ -807,7 +829,7 @@ class _BookHeader extends StatelessWidget {
     final update = _shortDate(info.updatedAt);
     final tags = info.tags.isEmpty ? [category] : info.tags;
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -835,9 +857,9 @@ class _BookHeader extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: 20,
                         height: 1.35,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                         color: p.ink,
                       ),
                     ),
@@ -1036,10 +1058,12 @@ class _IntroSection extends StatelessWidget {
     final desc = info.description.trim();
     return Container(
       color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _SectionTitle(text: '作品简介', palette: p),
+          const SizedBox(height: 8),
           if (desc.isEmpty)
             Text(
               '暂无作品简介。',
@@ -1066,6 +1090,155 @@ class _IntroSection extends StatelessWidget {
               lessStyle: TextStyle(fontSize: 12, color: p.inkTertiary),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _EditorialBinding extends StatelessWidget {
+  const _EditorialBinding({required this.info, required this.palette});
+
+  final BookInfo info;
+  final AppPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final editor = info.editorName.trim();
+    final team = info.teamName.trim();
+    const iconSize = 38.0;
+    return ColoredBox(
+      color: p.sheet,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: p.sectionAccent.withValues(alpha: p.dark ? 0.12 : 0.06),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          spacing: 10,
+          children: [
+            Container(
+              width: iconSize,
+              height: iconSize,
+              decoration: BoxDecoration(
+                color: p.sectionAccent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                RemixIcons.quill_pen_line,
+                size: 20,
+                color: p.sectionAccent,
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Text(
+                    editor.isEmpty ? '编辑团队' : '本书编辑',
+                    style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                  ),
+                  Text(
+                    editor.isEmpty ? team : editor,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink,
+                    ),
+                  ),
+                  if (editor.isNotEmpty && team.isNotEmpty)
+                    Text(
+                      '编辑团队 · $team',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CatalogPreview extends StatelessWidget {
+  const _CatalogPreview({
+    required this.info,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final BookInfo info;
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final latest = info.latestChapter.trim();
+    final status = info.status.trim();
+    final update = _shortDate(info.updatedAt);
+    return Material(
+      color: p.sheet,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: p.hairline)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Row(
+            spacing: 10,
+            children: [
+              Icon(RemixIcons.list_unordered, size: 20, color: p.sectionAccent),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 5,
+                  children: [
+                    Text(
+                      '查看目录',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: p.ink,
+                      ),
+                    ),
+                    if (latest.isNotEmpty)
+                      Text(
+                        '最新 · $latest',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: p.inkSecondary),
+                      ),
+                    Text(
+                      [
+                        if (info.chapterCount > 0) '共${info.chapterCount}章',
+                        if (status.isNotEmpty) status,
+                        if (update.isNotEmpty) '$update 更新',
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.inkSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                CupertinoIcons.chevron_right,
+                size: 14,
+                color: p.inkSecondary,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1138,15 +1311,10 @@ class _EngagementSection extends StatelessWidget {
 }
 
 class _AuthorSection extends StatelessWidget {
-  const _AuthorSection({
-    required this.info,
-    required this.palette,
-    required this.onCatalog,
-  });
+  const _AuthorSection({required this.info, required this.palette});
 
   final BookInfo info;
   final AppPalette palette;
-  final VoidCallback onCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -1154,9 +1322,14 @@ class _AuthorSection extends StatelessWidget {
     return Container(
       color: p.sheet,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 13, 12, 13),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: _SectionTitle(text: '关于作者', palette: p),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
             child: Row(
               children: [
                 Expanded(
@@ -1215,92 +1388,10 @@ class _AuthorSection extends StatelessWidget {
               ],
             ),
           ),
-          Divider(height: 1, color: p.hairline),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
-            child: Row(
-              children: [
-                _PersonLabel(
-                  title: '本书编辑',
-                  name: info.editorName.isEmpty ? '暂无公开资料' : info.editorName,
-                  palette: p,
-                ),
-                Container(width: 1, height: 34, color: p.hairline),
-                _PersonLabel(
-                  title: '编辑团队',
-                  name: info.teamName.isEmpty ? '暂无团队资料' : info.teamName,
-                  palette: p,
-                ),
-              ],
-            ),
-          ),
-          Pressable(
-            onTap: onCatalog,
-            haptic: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 13, 12, 13),
-              child: Row(
-                children: [
-                  Text('目录', style: TextStyle(fontSize: 16, color: p.ink)),
-                  const Spacer(),
-                  Text(
-                    '${info.chapterCount}章 · ${info.status.isEmpty ? '连载' : info.status}',
-                    style: TextStyle(fontSize: 12, color: p.inkTertiary),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_right,
-                    size: 13,
-                    color: p.inkTertiary,
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
-}
-
-class _PersonLabel extends StatelessWidget {
-  const _PersonLabel({
-    required this.title,
-    required this.name,
-    required this.palette,
-  });
-
-  final String title;
-  final String name;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(fontSize: 13, color: palette.inkSecondary),
-                ),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: palette.inkTertiary),
-                ),
-              ],
-            ),
-          ),
-          Icon(RemixIcons.user_3_fill, size: 28, color: palette.inkTertiary),
-        ],
-      ),
-    ),
-  );
 }
 
 class _FansSection extends StatelessWidget {

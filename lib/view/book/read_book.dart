@@ -9,6 +9,7 @@ import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_content_repository.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
+import 'package:book/platform/platform_session.dart';
 import 'package:book/reader/novel_content_repository.dart';
 import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/reader/reader_preferences.dart';
@@ -16,6 +17,7 @@ import 'package:book/reader/sample_reader_content.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/paragraph_comment_sheet.dart';
 import 'package:book/view/book/reader_title_page.dart';
+import 'package:book/view/book/subscription_flow.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_book_reader/flutter_book_reader.dart' as reader;
@@ -29,6 +31,8 @@ class ReadBook extends ConsumerStatefulWidget {
     super.key,
     this.reading = false,
     this.chapterIndex,
+    this.chapterId,
+    this.startCharOffset,
     this.api,
   });
 
@@ -39,6 +43,10 @@ class ReadBook extends ConsumerStatefulWidget {
   /// 起始章节索引；为空时按已保存的阅读进度打开。
   final int? chapterIndex;
 
+  /// 从平台目录进入时，优先用稳定 ID 而不是可能已改变的章节序号。
+  final int? chapterId;
+  final int? startCharOffset;
+
   @override
   ConsumerState<ReadBook> createState() => _ReadBookState();
 }
@@ -47,6 +55,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   final _controller = reader.BookReaderController();
   final _commentsRefresh = ValueNotifier<int>(0);
   final _comments = LocalReaderCommentStore();
+  final _subscription = SubscriptionFlow();
   late final _api = widget.api ?? PlatformApi.instance;
   final _paragraphs = <int, List<PlatformParagraph>>{};
   final _paragraphRequests = <int, Future<List<PlatformParagraph>>>{};
@@ -94,6 +103,16 @@ class _ReadBookState extends ConsumerState<ReadBook> {
         if (mounted) shelf.updReadBookProcess(progress);
       },
     );
+    if (widget.book.sourceUrl == PlatformConfig.sourceUrl) {
+      PlatformSession.changes.addListener(_onSessionChanged);
+    }
+  }
+
+  void _onSessionChanged() {
+    _controller.invalidateChapterContent();
+    _paragraphs.clear();
+    _lastParagraphChapter = null;
+    if (mounted) setState(() => _paragraphCounts = const {});
   }
 
   Future<PlatformBookDetail?> _loadTitleDetails() async {
@@ -141,6 +160,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
 
   @override
   void dispose() {
+    PlatformSession.changes.removeListener(_onSessionChanged);
     final position = _controller.position;
     if (position != null) {
       unawaited(_progress.save(widget.book.id, position));
@@ -313,11 +333,15 @@ class _ReadBookState extends ConsumerState<ReadBook> {
                   ? () async {
                       final repo =
                           _source.repository as PlatformContentRepository;
+                      final sessionRevision = PlatformSession.revision;
                       final refreshed = await repo.refreshChapter(
                         widget.book,
                         _source.chapters[chapter],
                       );
-                      if (!mounted) return;
+                      if (!mounted ||
+                          PlatformSession.revision != sessionRevision) {
+                        return;
+                      }
                       _controller.replaceChapterBody(chapter, refreshed);
                       _lastParagraphChapter = null;
                       _onPositionChanged(
@@ -427,6 +451,75 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     }
   }
 
+  Widget? _buildChapterError(
+    BuildContext context,
+    reader.ReaderTheme theme,
+    Object error,
+    Future<void> Function() retry,
+  ) {
+    if (error is! PlatformChapterLockedException) return null;
+    final chapter = error.chapter;
+    final canSubscribe = chapter.reason == 'pay' && chapter.price > 0;
+    final needsLogin = chapter.reason == 'login';
+    Future<void> refreshAccess() async {
+      _controller.invalidateChapterErrors(
+        (error) => error is PlatformChapterLockedException,
+      );
+      await retry();
+    }
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.lock_outline, color: theme.subTextColor, size: 32),
+            const SizedBox(height: 16),
+            Text(
+              chapter.chapterTitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.textColor, fontSize: 18),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              chapter.tip.isNotEmpty ? chapter.tip : '当前章节暂不可阅读',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.subTextColor),
+            ),
+            const SizedBox(height: 20),
+            if (canSubscribe || needsLogin)
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: theme.accentColor,
+                ),
+                onPressed: () => _subscription.unlockChapter(
+                  context,
+                  _api,
+                  chapter,
+                  refreshAccess,
+                ),
+                child: Text(
+                  needsLogin ? '登录后阅读' : '订阅本章 · ${chapter.price} 金币',
+                ),
+              ),
+            if (canSubscribe)
+              TextButton(
+                onPressed: () => _subscription.subscribeBook(
+                  context,
+                  _api,
+                  chapter.bookId,
+                  retry: refreshAccess,
+                ),
+                child: const Text('订阅全书 / 补订新增章节'),
+              ),
+            TextButton(onPressed: retry, child: const Text('重新检查阅读权限')),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _message(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -434,6 +527,7 @@ class _ReadBookState extends ConsumerState<ReadBook> {
 
   @override
   Widget build(BuildContext context) {
+    final chapterId = widget.chapterId;
     return PopScope(
       canPop: _canPop,
       onPopInvokedWithResult: (didPop, result) {
@@ -458,7 +552,20 @@ class _ReadBookState extends ConsumerState<ReadBook> {
           labels: reader.ReaderLabels.forLanguageCode('zh'),
           flipMenuTypes: ReaderPreferences.flipTypes,
           startChapter: widget.chapterIndex,
+          resolveStartChapter: chapterId == null
+              ? null
+              : () {
+                  final id = PlatformConfig.chapterKey(
+                    widget.book.id,
+                    chapterId,
+                  );
+                  final index = _source.chapters.indexWhere((c) => c.id == id);
+                  if (index < 0) throw StateError('该章节已不在目录中');
+                  return index;
+                },
+          startCharOffset: widget.startCharOffset,
           titlePageBuilder: _buildTitlePage,
+          chapterErrorBuilder: _buildChapterError,
           showSystemBarsWithMenu: false,
           onTextAction: (action, selection) {
             unawaited(

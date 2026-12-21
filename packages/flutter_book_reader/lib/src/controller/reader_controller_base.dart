@@ -6,6 +6,7 @@ import '../paginator.dart';
 import '../reader_config.dart';
 import '../source/book_source.dart';
 import '../title_page.dart';
+import '../widgets/loading_page.dart';
 
 /// 阅读控制器基类：集中承载可变状态与依赖，供各能力混入读写。
 ///
@@ -51,6 +52,8 @@ abstract class ReaderControllerBase extends ChangeNotifier {
 
   /// 付费章首页底部解锁块构建器（样式与点击由业务方定义）。
   ReaderChapterLockBuilder? chapterLockBuilder;
+
+  ReaderChapterErrorBuilder? chapterErrorBuilder;
 
   /// 第 [index] 章是否为未解锁付费章（未配置判定则恒为 false）。
   bool chapterLocked(int index) => isChapterLocked?.call(index) ?? false;

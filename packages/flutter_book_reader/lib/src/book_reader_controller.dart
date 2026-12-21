@@ -47,6 +47,13 @@ class BookReaderController extends ChangeNotifier {
   void replaceChapterBody(int index, String body) =>
       _rc?.replaceChapterBody(index, body);
 
+  /// Clears matching chapter errors after an access change (such as purchase).
+  void invalidateChapterErrors(bool Function(Object error) matches) =>
+      _rc?.invalidateChapterErrors(matches);
+
+  /// Drops content and pending results when the source's account changes.
+  void invalidateChapterContent() => _rc?.invalidateChapterContent();
+
   /// 当前章标题。
   String get currentChapterTitle => _rc?.currentChapterTitle ?? '';
 

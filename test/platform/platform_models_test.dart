@@ -114,6 +114,7 @@ void main() {
           'index': 1,
           'is_free': true,
           'bought': false,
+          'words': '2386',
           'update_time': '2026-11-16 23:24:26',
         },
         {'id': 28344, 'title': '第2章', 'index': 2, 'is_free': 0, 'bought': 1},
@@ -127,8 +128,12 @@ void main() {
 
     expect(catalog.list, hasLength(2));
     expect(catalog.list.first.isFree, isTrue);
+    expect(catalog.list.first.words, 2386);
+    expect(catalog.list.first.updateTime, '2026-11-16 23:24:26');
     expect(catalog.list.last.isFree, isFalse);
     expect(catalog.list.last.bought, isTrue);
+    expect(catalog.list.last.words, 0);
+    expect(PlatformChapter.fromJson(const {'word_count': 3188}).words, 3188);
 
     final chapter = PlatformChapterContent.fromJson(const {
       'book_id': 9659,

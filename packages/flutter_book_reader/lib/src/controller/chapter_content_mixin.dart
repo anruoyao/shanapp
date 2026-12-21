@@ -15,8 +15,9 @@ mixin ChapterContentMixin on ReaderControllerBase {
   final Map<int, String> _bodies = <int, String>{};
   final Map<int, ChapterOffsetMap> _offsetMaps = <int, ChapterOffsetMap>{};
   final Set<int> _loading = <int>{};
-  final Set<int> _errors = <int>{};
+  final Map<int, Object> _errors = <int, Object>{};
   bool _disposed = false;
+  int _loadGeneration = 0;
   final Map<String, List<ReaderPage>> _pageCache = <String, List<ReaderPage>>{};
 
   /// 已加载的正文（未加载返回 null）。
@@ -43,7 +44,9 @@ mixin ChapterContentMixin on ReaderControllerBase {
   bool isLoading(int index) => _loading.contains(index);
 
   /// 该章上次加载是否失败（可据此显示错误态并提供重试）。
-  bool hasError(int index) => _errors.contains(index);
+  bool hasError(int index) => _errors.containsKey(index);
+
+  Object? errorOf(int index) => _errors[index];
 
   Map<String, List<ReaderPage>> get pageCache => _pageCache;
 
@@ -59,21 +62,22 @@ mixin ChapterContentMixin on ReaderControllerBase {
         index >= chapterCount ||
         _bodies.containsKey(index) ||
         _loading.contains(index) ||
-        _errors.contains(index)) {
+        _errors.containsKey(index)) {
       return;
     }
+    final int generation = _loadGeneration;
     _loading.add(index);
     _errors.remove(index);
     try {
       final String body = await source.loadChapterBody(index);
-      if (_disposed) return;
+      if (_disposed || generation != _loadGeneration) return;
       _bodies[index] = body;
       _evictIfNeeded();
-    } catch (_) {
-      if (_disposed) return;
-      _errors.add(index);
+    } catch (error) {
+      if (_disposed || generation != _loadGeneration) return;
+      _errors[index] = error;
     } finally {
-      _loading.remove(index);
+      if (generation == _loadGeneration) _loading.remove(index);
     }
     notifyListeners();
   }
@@ -98,6 +102,34 @@ mixin ChapterContentMixin on ReaderControllerBase {
   Future<void> retry(int index) {
     _errors.remove(index);
     return ensureLoaded(index);
+  }
+
+  /// Called after access changes (e.g. purchase). Old lock failures must not
+  /// prevent reopening adjacent chapters. Stop accepting pending results from
+  /// before the access change; other load failures remain explicitly retryable.
+  void invalidateChapterErrors(bool Function(Object error) matches) {
+    if (_disposed) return;
+    _loadGeneration++;
+    _loading.clear();
+    _errors.removeWhere((_, Object error) => matches(error));
+    prefetchAround(chapterIndex);
+    notifyListeners();
+  }
+
+  /// Called when the source's account changes. Never retain a previous
+  /// account's bodies or their derived pagination, including late responses.
+  void invalidateChapterContent() {
+    if (_disposed) return;
+    _loadGeneration++;
+    _loading.clear();
+    _errors.clear();
+    _bodies.clear();
+    _offsetMaps.clear();
+    _pageCache.clear();
+    pages = <ReaderPage>[];
+    signature = '';
+    prefetchAround(chapterIndex);
+    notifyListeners();
   }
 
   /// 预取当前章及其相邻章，保证翻页/边界页顺滑。

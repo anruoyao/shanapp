@@ -450,16 +450,18 @@ class PlatformChapter {
     this.index = 0,
     this.isFree = true,
     this.bought = false,
+    this.words = 0,
     this.updateTime = '',
   });
 
   factory PlatformChapter.fromJson(Map<String, dynamic> json) =>
       PlatformChapter(
-        id: platformInt(json['id']),
+        id: int.tryParse(platformStr(json['id'])) ?? 0,
         title: platformStr(json['title']),
         index: platformInt(json['index']),
         isFree: json['is_free'] == null || platformBool(json['is_free']),
         bought: platformBool(json['bought']),
+        words: platformInt(json['words'] ?? json['word_count']),
         updateTime: platformStr(json['update_time']),
       );
 
@@ -468,6 +470,9 @@ class PlatformChapter {
   final int index;
   final bool isFree;
   final bool bought;
+
+  /// Older catalog responses omit the count; 0 means unavailable.
+  final int words;
   final String updateTime;
 }
 

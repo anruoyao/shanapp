@@ -1,9 +1,13 @@
 import 'package:book/common/app_log.dart';
 import 'package:book/entity/book.dart';
+import 'package:book/platform/platform_author.dart';
 import 'package:book/platform/platform_book_support.dart';
+import 'package:book/platform/platform_club.dart';
+import 'package:book/platform/platform_club_wap.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
+import 'package:book/platform/platform_payment.dart';
 import 'package:book/platform/platform_rewards.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:dio/dio.dart';
@@ -117,32 +121,116 @@ class PlatformApi {
     int bookId, {
     int page = 1,
     int pageSize = 200,
-  }) async => PlatformCatalogPage.fromJson(
-    platformMap(
+  }) async {
+    if (bookId <= 0) throw PlatformApiException(-1, '平台书籍缺少有效 ID');
+    final data = platformMap(
       await _get('catalog', {
         'id': bookId,
         'page': page,
         'page_size': pageSize,
       }),
-    ),
-  );
+    );
+    if (int.tryParse(platformStr(data['book_id'])) != bookId) {
+      throw PlatformApiException(-1, '目录不属于当前作品');
+    }
+    return PlatformCatalogPage.fromJson(data);
+  }
 
   /// 拉取完整目录（按接口上限 500 条/页逐页合并）。
   Future<List<PlatformChapter>> allChapters(int bookId) async {
     final first = await catalog(bookId, page: 1, pageSize: 500);
-    final chapters = <PlatformChapter>[...first.list];
-    for (var page = 2; page <= first.pages; page++) {
+    if (first.page != 1) throw PlatformApiException(-1, '目录分页格式异常');
+    final chapters = <PlatformChapter>[];
+    final ids = <int>{};
+    void append(PlatformCatalogPage result) {
+      chapters.addAll(
+        result.list.where((chapter) => chapter.id > 0 && ids.add(chapter.id)),
+      );
+    }
+
+    append(first);
+    var lastPage = first.pages;
+    for (var page = 2; page <= lastPage; page++) {
       final next = await catalog(bookId, page: page, pageSize: 500);
-      if (next.list.isEmpty) break;
-      chapters.addAll(next.list);
+      if (next.page > page || next.list.isEmpty) break;
+      append(next);
+      // A clamped final page may contain valid chapters shifted by deletion.
+      if (next.page < page) break;
+      if (next.pages < lastPage) lastPage = next.pages;
     }
     return chapters;
   }
 
-  Future<PlatformChapterContent> chapter(int chapterId) async =>
-      PlatformChapterContent.fromJson(
-        platformMap(await _get('chapter', {'id': chapterId})),
+  /// An explicit empty [authToken] requests the guest view even while signed in.
+  Future<PlatformChapterContent> chapter(
+    int chapterId, {
+    String? authToken,
+  }) async {
+    final data = platformMap(
+      await _send('chapter', query: {'id': chapterId}, authToken: authToken),
+    );
+    // Missing/malformed authorization metadata is not an unlocked response.
+    final locked = data['locked'];
+    if (locked != true &&
+        locked != false &&
+        locked != 0 &&
+        locked != 1 &&
+        locked != '0' &&
+        locked != '1' &&
+        locked != 'false' &&
+        locked != 'true') {
+      throw PlatformApiException(-1, '章节权限返回格式异常');
+    }
+    return PlatformChapterContent.fromJson(data);
+  }
+
+  // ---- 书友圈 ---------------------------------------------------------------
+
+  /// 获取书友圈主题列表。游客也可以浏览，登录后接口会附带点赞状态。
+  Future<PlatformClubFeedPage> clubFeed({String? type, String? cursor}) async {
+    try {
+      return PlatformClubFeedPage.fromJson(
+        platformMap(
+          await _get('club/feed', {
+            if (type != null && type.isNotEmpty) 'type': type,
+            if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+          }),
+        ),
       );
+    } on PlatformApiException catch (error) {
+      if (!_isMissingClubRoute(error)) rethrow;
+      return _clubFeedFromWap(type: type, cursor: cursor);
+    }
+  }
+
+  /// 获取主题详情、回复和转发列表。
+  Future<PlatformClubTopicPage> clubTopic(
+    int topicId, {
+    int? after,
+    int? reply,
+    int? repostAfter,
+  }) async {
+    try {
+      return PlatformClubTopicPage.fromJson(
+        platformMap(
+          await _get('club/topic', {
+            'id': topicId,
+            'after': ?after,
+            'reply': ?reply,
+            'repost_after': ?repostAfter,
+          }),
+        ),
+      );
+    } on PlatformApiException catch (error) {
+      if (!_isMissingClubRoute(error)) rethrow;
+      final html = await _clubWapGet('/club/t/$topicId/', {
+        'after': ?after,
+        'reply': ?reply,
+        'repost_after': ?repostAfter,
+      });
+      return PlatformClubWapParser().parseTopic(html, topicId: topicId);
+    }
+  }
 
   Future<List<PlatformParagraph>> paragraphCommentSummary(int chapterId) async {
     final data = platformMap(
@@ -346,6 +434,118 @@ class PlatformApi {
     }
   }
 
+  // ---- 作者中心 -------------------------------------------------------------
+
+  // Use the captured account token, not the current session token: a request
+  // made from an outdated form must never mutate the newly logged-in account.
+  Future<PlatformAuthorOverview> authorOverview(
+    PlatformAccount account,
+  ) async =>
+      PlatformAuthorOverview.tryParse(
+        await _send('author/overview', authToken: account.token),
+      ) ??
+      (throw PlatformApiException(-1, '作者中心返回格式异常'));
+
+  Future<PlatformAuthorWork> authorWork(
+    PlatformAccount account,
+    int bookId,
+  ) async =>
+      PlatformAuthorWork.tryParse(
+        await _send(
+          'author/book',
+          authToken: account.token,
+          query: {'book_id': bookId},
+        ),
+        bookId,
+      ) ??
+      (throw PlatformApiException(-1, '作品详情返回格式异常'));
+
+  Future<PlatformAuthorBook> saveAuthorBook(
+    PlatformAccount account,
+    PlatformAuthorBookEdit edit,
+  ) async {
+    final book = PlatformAuthorBook.fromJson(
+      platformMap(
+        await _send(
+          'author/book',
+          post: true,
+          authToken: account.token,
+          body: edit.toJson(),
+        ),
+      ),
+    );
+    if (book.id <= 0 ||
+        book.title.isEmpty ||
+        (edit.bookId > 0 && book.id != edit.bookId)) {
+      throw PlatformApiException(-1, '作品保存结果异常，请刷新作品列表确认');
+    }
+    return book;
+  }
+
+  Future<PlatformAuthorChapter> authorChapter(
+    PlatformAccount account,
+    int bookId,
+    int chapterId,
+  ) async => _authorChapterResult(
+    await _send(
+      'author/chapter',
+      query: {'book_id': bookId, 'chapter_id': chapterId},
+      authToken: account.token,
+    ),
+    bookId: bookId,
+    chapterId: chapterId,
+  );
+
+  Future<PlatformAuthorChapter> saveAuthorChapter(
+    PlatformAccount account,
+    PlatformAuthorChapterEdit edit,
+  ) async => _authorChapterResult(
+    await _send(
+      'author/chapter',
+      post: true,
+      authToken: account.token,
+      body: edit.toJson(),
+    ),
+    bookId: edit.bookId,
+    chapterId: edit.chapterId,
+  );
+
+  PlatformAuthorChapter _authorChapterResult(
+    Object? value, {
+    required int bookId,
+    required int chapterId,
+  }) {
+    final json = platformMap(value);
+    final chapter = PlatformAuthorChapter.fromJson(json);
+    if (platformInt(json['book_id']) != bookId ||
+        chapter.id <= 0 ||
+        (chapterId > 0 && chapter.id != chapterId) ||
+        chapter.content == null ||
+        chapter.status < 0) {
+      throw PlatformApiException(-1, '章节返回格式异常，请刷新章节列表确认');
+    }
+    return chapter;
+  }
+
+  Future<void> deleteAuthorChapters(
+    PlatformAccount account,
+    int bookId,
+    Set<int> chapterIds,
+  ) async {
+    final data = platformMap(
+      await _send(
+        'author/chapter/delete',
+        post: true,
+        authToken: account.token,
+        body: {'book_id': bookId, 'chapter_ids': chapterIds.toList()},
+      ),
+    );
+    if (platformInt(data['book_id']) != bookId ||
+        platformInt(data['deleted']) != chapterIds.length) {
+      throw PlatformApiException(-1, '章节删除结果异常，请刷新章节列表确认');
+    }
+  }
+
   // ---- 账号 -----------------------------------------------------------------
 
   Future<PlatformAuthResult> login({
@@ -448,10 +648,115 @@ class PlatformApi {
       PlatformRewards.tryParse(data) ??
       (throw PlatformApiException(-1, '积分钱包返回格式异常，请稍后重试'));
 
+  Future<PlatformPaymentOptions> paymentOptions(
+    PlatformAccount account,
+  ) async => PlatformPaymentOptions.fromJson(
+    platformMap(await _send('pay/options', authToken: account.token)),
+  );
+
+  Future<PlatformRechargeOrder> createRecharge(
+    PlatformAccount account, {
+    required int cents,
+    required PlatformPaymentMethod method,
+  }) async {
+    final order = PlatformRechargeOrder.tryParse(
+      platformMap(
+        await _send(
+          'pay/recharge',
+          post: true,
+          body: {'amount': paymentAmount(cents), 'method': method.name},
+          authToken: account.token,
+        ),
+      ),
+    );
+    if (order == null || order.cents != cents || order.method != method) {
+      throw PlatformApiException(-1, '充值订单返回异常，请核对充值记录');
+    }
+    return order;
+  }
+
+  Future<PlatformSubscriptionResult> subscribe(
+    PlatformAccount account, {
+    required int bookId,
+    int chapterId = 0,
+  }) async {
+    final result = PlatformSubscriptionResult.tryParse(
+      platformMap(
+        await _send(
+          'pay/subscribe',
+          post: true,
+          body: {'book_id': bookId, if (chapterId > 0) 'chapter_id': chapterId},
+          authToken: account.token,
+        ),
+      ),
+      bookId: bookId,
+      chapterId: chapterId,
+    );
+    if (result == null) {
+      throw PlatformApiException(-1, '订阅结果返回异常，请稍后再试');
+    }
+    return result;
+  }
+
+  Future<PlatformRechargeStatus> rechargeStatus(
+    PlatformAccount account,
+    String orderNumber,
+  ) async {
+    final status = PlatformRechargeStatus.tryParse(
+      platformMap(
+        await _send(
+          'pay/status',
+          query: {'ding': orderNumber},
+          authToken: account.token,
+        ),
+      ),
+      orderNumber,
+    );
+    if (status == null) {
+      throw PlatformApiException(-1, '充值订单状态返回异常，请稍后再试');
+    }
+    return status;
+  }
+
   // ---- 请求核心 -------------------------------------------------------------
 
   Future<Object?> _get(String route, [Map<String, dynamic>? query]) =>
       _send(route, query: query);
+
+  Future<PlatformClubFeedPage> _clubFeedFromWap({
+    String? type,
+    String? cursor,
+  }) async {
+    final html = await _clubWapGet('/club/', {
+      if (type != null && type.isNotEmpty) 'type': type,
+      if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+    });
+    return PlatformClubWapParser().parseFeed(html);
+  }
+
+  Future<String> _clubWapGet(String path, Map<String, dynamic> query) async {
+    try {
+      final response = await _dio.get<String>(
+        '${PlatformConfig.webBase}$path',
+        queryParameters: query,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {'Accept': 'text/html,application/xhtml+xml'},
+        ),
+      );
+      final html = response.data;
+      if (html == null || html.trim().isEmpty) {
+        throw PlatformApiException(-1, '书友圈页面为空');
+      }
+      return html;
+    } on DioException catch (error) {
+      AppLog.w('Platform', 'club wap', error: error.message);
+      throw PlatformApiException(-1, _dioErrorMessage(error));
+    }
+  }
+
+  bool _isMissingClubRoute(PlatformApiException error) =>
+      error.code == 404 && error.message == '接口不存在';
 
   Future<Object?> _post(String route, Map<String, dynamic> body) =>
       _send(route, body: body, post: true);
@@ -464,14 +769,25 @@ class PlatformApi {
     String? authToken,
   }) async {
     final token = authToken ?? PlatformSession.token;
+    final explicitChapterAuth = route == 'chapter' && authToken != null;
     try {
       final response = await _dio.request<Object?>(
         PlatformConfig.apiBase,
         data: body,
-        queryParameters: {'r': route, ...?query},
+        queryParameters: {
+          'r': route,
+          if (explicitChapterAuth) 'token': '',
+          ...?query,
+        },
         options: Options(
           method: post ? 'POST' : 'GET',
-          headers: token.isEmpty ? null : {'Authorization': 'Bearer $token'},
+          // Dio merges BaseOptions headers into each request. Override any
+          // inherited credentials so an explicit guest request stays anonymous.
+          headers: {
+            if (explicitChapterAuth) ...{'X-Token': null, 'Cookie': null},
+            if (explicitChapterAuth || token.isNotEmpty)
+              'Authorization': token.isEmpty ? null : 'Bearer $token',
+          },
         ),
       );
       final payload = response.data;

@@ -163,114 +163,122 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('book details match WAP sections and limit review input', (
-    tester,
-  ) async {
-    await _setPhoneSize(tester);
-    final info = BookInfo(
-      id: 'book_900',
-      name: '详情测试书',
-      author: '测试作者',
-      category: '都市',
-      description: '${List.filled(8, '简介内容。').join()}第三行内容在折叠时隐藏。',
-      status: '连载',
-      updatedAt: '2026-12-04',
-      words: 68000,
-      ratingCount: 12000,
-      collectionCount: 38,
-      recommendationCount: 7,
-      support: PlatformBookSupport.tryParse({
-        'recommend': 12,
-        'urge': 2,
-        'monthly': 4,
-        'tips': {
-          'coins': 80,
-          'fans': [
-            {'nickname': '支持书友', 'coins': '80'},
-          ],
-        },
-      }),
-      chapterCount: 26,
-      paidBook: true,
-      signed: true,
-      tags: ['都市', '游戏'],
-      authorTitle: '大神',
-      authorBio: '暂无作者简介',
-      authorBookCount: 1,
-      editorName: '编辑甲',
-      teamName: '编辑团队甲',
-      latestChapter: '第二十六章 新篇',
-    );
-    final router = FluroRouter();
-    Routes.router = router;
-    router.define(
-      Routes.chapters,
-      handler: Handler(
-        handlerFunc: (context, params) => const Scaffold(body: Text('目录测试页')),
-      ),
-    );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [shelfModelProvider.overrideWith((_) => _DetailShelf())],
-        child: MaterialApp(home: BookDetail(info)),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('主页'), findsOneWidget);
-    expect(find.text('详情测试书'), findsOneWidget);
-    expect(find.text('6.8万字 | 1.2万点击 | 38收藏'), findsOneWidget);
-    expect(find.byType(ImageFiltered), findsNothing);
-    final actions = _expectUniformDetailActions(tester);
-    await tester.tap(actions.last);
-    await tester.pumpAndSettle();
-    expect(find.text('详情测试书'), findsOneWidget);
-    await tester.tap(actions.first);
-    await tester.pumpAndSettle();
-    expect(find.text('已收藏'), findsOneWidget);
-    await tester.tap(actions[2]);
-    await tester.pumpAndSettle();
-    expect(find.text('目录测试页'), findsOneWidget);
-    tester.state<NavigatorState>(find.byType(Navigator)).pop();
-    await tester.pumpAndSettle();
-    expect(find.text('已收藏'), findsOneWidget);
-    expect(find.text('支持作品'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    final expandLink = find.textContaining('展开', findRichText: true).first;
-    await tester.ensureVisible(expandLink);
-    final paragraph = tester.renderObject<RenderParagraph>(expandLink);
-    final plainText = paragraph.text.toPlainText();
-    final linkStart = plainText.lastIndexOf('展开');
-    final linkBoxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: linkStart, extentOffset: linkStart + 2),
-    );
-    expect(linkBoxes, isNotEmpty);
-    await tester.tapAt(
-      tester.getTopLeft(expandLink) + linkBoxes.first.toRect().center,
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('第三行内容在折叠时隐藏', findRichText: true),
-      findsOneWidget,
-    );
-    final detailsList = find.byType(ListView).first;
-    for (var i = 0; i < 5 && find.text('发表评论').evaluate().isEmpty; i++) {
-      await tester.drag(detailsList, const Offset(0, -520));
+  testWidgets(
+    'book details prioritize editor and catalog and limit review input',
+    (tester) async {
+      await _setPhoneSize(tester);
+      final info = BookInfo(
+        id: 'book_900',
+        name: '详情测试书',
+        author: '测试作者',
+        category: '都市',
+        description: '${List.filled(8, '简介内容。').join()}第三行内容在折叠时隐藏。',
+        status: '连载',
+        updatedAt: '2026-12-04',
+        words: 68000,
+        ratingCount: 12000,
+        collectionCount: 38,
+        recommendationCount: 7,
+        support: PlatformBookSupport.tryParse({
+          'recommend': 12,
+          'urge': 2,
+          'monthly': 4,
+          'tips': {
+            'coins': 80,
+            'fans': [
+              {'nickname': '支持书友', 'coins': '80'},
+            ],
+          },
+        }),
+        chapterCount: 26,
+        paidBook: true,
+        signed: true,
+        tags: ['都市', '游戏'],
+        authorTitle: '大神',
+        authorBio: '暂无作者简介',
+        authorBookCount: 1,
+        editorName: '编辑甲',
+        teamName: '编辑团队甲',
+        latestChapter: '第二十六章 新篇',
+      );
+      final router = FluroRouter();
+      Routes.router = router;
+      router.define(
+        Routes.chapters,
+        handler: Handler(
+          handlerFunc: (context, params) => const Scaffold(body: Text('目录测试页')),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [shelfModelProvider.overrideWith((_) => _DetailShelf())],
+          child: MaterialApp(home: BookDetail(info)),
+        ),
+      );
       await tester.pumpAndSettle();
-    }
-    expect(find.text('发表评论'), findsOneWidget);
-    expect(find.text('粉丝贡献榜'), findsOneWidget);
-    expect(find.text('发红包'), findsOneWidget);
-    expect(find.text('/360'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '这本书很好看');
-    await tester.pump();
-    expect(find.text('354'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('开始阅读'));
-    expect(find.text('开始阅读'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.text('主页'), findsOneWidget);
+      expect(find.text('详情测试书'), findsOneWidget);
+      expect(find.text('6.8万字 | 1.2万点击 | 38收藏'), findsOneWidget);
+      expect(find.byType(ImageFiltered), findsNothing);
+      expect(find.text('编辑甲'), findsOneWidget);
+      expect(find.text('编辑团队 · 编辑团队甲'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('本书编辑')).dy,
+        lessThan(tester.getTopLeft(find.text('作品简介')).dy),
+      );
+      expect(find.text('最新 · 第二十六章 新篇'), findsOneWidget);
+      final actions = _expectUniformDetailActions(tester);
+      await tester.tap(actions.last);
+      await tester.pumpAndSettle();
+      expect(find.text('详情测试书'), findsOneWidget);
+      await tester.tap(actions.first);
+      await tester.pumpAndSettle();
+      expect(find.text('已收藏'), findsOneWidget);
+      await tester.tap(actions[2]);
+      await tester.pumpAndSettle();
+      expect(find.text('目录测试页'), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('已收藏'), findsOneWidget);
+      expect(find.text('支持作品'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final expandLink = find.textContaining('展开', findRichText: true).first;
+      await tester.ensureVisible(expandLink);
+      final paragraph = tester.renderObject<RenderParagraph>(expandLink);
+      final plainText = paragraph.text.toPlainText();
+      final linkStart = plainText.lastIndexOf('展开');
+      final linkBoxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: linkStart, extentOffset: linkStart + 2),
+      );
+      expect(linkBoxes, isNotEmpty);
+      await tester.tapAt(
+        tester.getTopLeft(expandLink) + linkBoxes.first.toRect().center,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('第三行内容在折叠时隐藏', findRichText: true),
+        findsOneWidget,
+      );
+      final detailsList = find.byType(ListView).first;
+      for (var i = 0; i < 5 && find.text('发表评论').evaluate().isEmpty; i++) {
+        await tester.drag(detailsList, const Offset(0, -520));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('发表评论'), findsOneWidget);
+      expect(find.text('粉丝贡献榜'), findsOneWidget);
+      expect(find.text('发红包'), findsOneWidget);
+      expect(find.text('/360'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '这本书很好看');
+      await tester.pump();
+      expect(find.text('354'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('开始阅读'));
+      expect(find.text('开始阅读'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('book details render at tablet width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1024, 900));

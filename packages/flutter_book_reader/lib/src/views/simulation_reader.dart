@@ -262,11 +262,12 @@ class _SimulationReaderState extends ReaderModeViewState<SimulationReader>
     final int idx = controller.chapterIndex;
     return ColoredBox(
       color: theme.paperColor,
-      child: ReaderStatusPage(
-        theme: theme,
-        error: controller.hasError(idx),
-        onRetry: () => controller.retry(idx),
-      ),
+      child: buildChapterError(context, controller, idx) ??
+          ReaderStatusPage(
+            theme: theme,
+            error: controller.hasError(idx),
+            onRetry: () => controller.retry(idx),
+          ),
     );
   }
 

@@ -150,11 +150,12 @@ class _HorizontalReaderState extends ReaderModeViewState<HorizontalReader> {
 
   Widget _chapterStatus() {
     final int idx = controller.chapterIndex;
-    return ReaderStatusPage(
-      theme: theme,
-      error: controller.hasError(idx),
-      onRetry: () => controller.retry(idx),
-    );
+    return buildChapterError(context, controller, idx) ??
+        ReaderStatusPage(
+          theme: theme,
+          error: controller.hasError(idx),
+          onRetry: () => controller.retry(idx),
+        );
   }
 
   Widget _titlePage() => controller.titlePageBuilder!(context, theme);
@@ -203,11 +204,12 @@ class _HorizontalReaderState extends ReaderModeViewState<HorizontalReader> {
   Widget _boundaryFrame(int chapterIdx, {required bool atEnd}) {
     final List<ReaderPage>? pages = controller.pagesFor(chapterIdx);
     if (pages == null) {
-      return ReaderStatusPage(
-        theme: theme,
-        error: controller.hasError(chapterIdx),
-        onRetry: () => controller.retry(chapterIdx),
-      );
+      return buildChapterError(context, controller, chapterIdx) ??
+          ReaderStatusPage(
+            theme: theme,
+            error: controller.hasError(chapterIdx),
+            onRetry: () => controller.retry(chapterIdx),
+          );
     }
     // 付费章只展示首页：边界预览也固定首页，避免露出被隐藏的付费正文。
     final int pageIdx = (!controller.chapterLocked(chapterIdx) && atEnd)

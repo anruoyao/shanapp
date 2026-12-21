@@ -5,6 +5,7 @@ import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_rewards.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/view/person/login_page.dart';
+import 'package:book/view/person/recharge_page.dart';
 import 'package:flutter/material.dart';
 
 class RewardsPage extends StatefulWidget {
@@ -59,6 +60,13 @@ class _RewardsPageState extends State<RewardsPage> {
     if (mounted && loggedIn == true) await _load();
   }
 
+  Future<void> _openRecharge() async {
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => const RechargePage()));
+    if (mounted) await _load();
+  }
+
   Future<void> _run(
     Future<PlatformRewards> Function(PlatformAccount account) request, {
     String? success,
@@ -102,7 +110,11 @@ class _RewardsPageState extends State<RewardsPage> {
   Future<void> _apply(PlatformAccount account, PlatformRewards rewards) async {
     if (account != PlatformSession.account) return;
     if (mounted) setState(() => _rewards = rewards);
-    await PlatformSession.updateWallet(account, score: rewards.score);
+    await PlatformSession.updateWallet(
+      account,
+      score: rewards.score,
+      coins: rewards.coins,
+    );
   }
 
   Future<void> _confirmExchange(PlatformTicket type) async {
@@ -111,7 +123,9 @@ class _RewardsPageState extends State<RewardsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('兑换${type.label}'),
-        content: Text('使用 ${type.cost} 积分兑换 1 张${type.label}？'),
+        content: Text(
+          '使用 ${type.cost} ${type.currency.label}兑换 1 张${type.label}？',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -125,7 +139,9 @@ class _RewardsPageState extends State<RewardsPage> {
       ),
     );
     if (mounted && confirmed == true && account == PlatformSession.account) {
-      await _exchange(_pending ?? PlatformTicketExchange.create(type));
+      if (_pending == null) {
+        await _exchange(PlatformTicketExchange.create(type));
+      }
     }
   }
 
@@ -204,7 +220,13 @@ class _RewardsPageState extends State<RewardsPage> {
                     color: palette.sheet,
                     margin: EdgeInsets.zero,
                     child: ListTile(
-                      title: Text('${PlatformSession.user?.jinbi ?? 0} 金币'),
+                      title: Text(
+                        '${rewards?.coins ?? PlatformSession.user?.jinbi ?? 0} 金币',
+                      ),
+                      trailing: TextButton(
+                        onPressed: _busy ? null : _openRecharge,
+                        child: const Text('充值金币'),
+                      ),
                     ),
                   ),
                   if (rewards != null) ...[
@@ -237,7 +259,12 @@ class _RewardsPageState extends State<RewardsPage> {
                   ],
                   if (pending != null) ...[
                     const SizedBox(height: 12),
-                    Text('${pending.type.label}兑换尚待确认，重试会继续同一笔兑换。'),
+                    Text(
+                      pending.type == PlatformTicket.monthly &&
+                              pending.currency == null
+                          ? '有一笔旧版月票兑换尚待确认，重试仅查询原兑换结果，不会扣除金币。'
+                          : '${pending.type.label}兑换尚待确认，重试会继续同一笔兑换。',
+                    ),
                     OutlinedButton(
                       onPressed: _busy ? null : () => _exchange(pending),
                       child: const Text('重试兑换'),
@@ -292,15 +319,26 @@ class _RewardsPageState extends State<RewardsPage> {
   }
 
   Widget _ticketRow(PlatformRewards rewards, PlatformTicket type) {
-    final affordable = rewards.score >= type.cost;
+    final currency = type.currency;
+    final balance = switch (currency) {
+      PlatformTicketCurrency.score => rewards.score,
+      PlatformTicketCurrency.coins => rewards.coins,
+    };
+    final affordable = balance != null && balance >= type.cost;
     return ListTile(
       title: Text(type.label),
-      subtitle: Text('已有 ${rewards.tickets[type]} 张 · ${type.cost} 积分/张'),
+      subtitle: Text(
+        '已有 ${rewards.tickets[type]} 张 · ${type.cost} ${currency.label}/张',
+      ),
       trailing: OutlinedButton(
         onPressed: _busy || !affordable || _pending != null
             ? null
             : () => _confirmExchange(type),
-        child: Text(affordable ? '兑换' : '积分不足'),
+        child: Text(switch (balance) {
+          null => '余额待更新',
+          _ when affordable => '兑换',
+          _ => '${currency.label}不足',
+        }),
       ),
     );
   }

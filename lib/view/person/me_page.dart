@@ -18,6 +18,7 @@ import 'package:book/view/book/category_page.dart';
 import 'package:book/view/person/author_center_page.dart';
 import 'package:book/view/person/info_page.dart';
 import 'package:book/view/person/profile_page.dart';
+import 'package:book/view/person/recharge_page.dart';
 import 'package:book/view/person/rewards_page.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:bot_toast/bot_toast.dart';
@@ -105,7 +106,7 @@ class Me extends ConsumerWidget {
                   icon: CupertinoIcons.money_yen,
                   label: '充值中心',
                   tint: const Color(0xFFF88B72),
-                  onTap: () => _notice('书币充值暂未开放，当前不会发起支付'),
+                  onTap: () => _openRecharge(context),
                 ),
                 _MenuEntry(
                   icon: CupertinoIcons.star_circle,
@@ -144,14 +145,24 @@ class Me extends ConsumerWidget {
 
   void _goShelf() => eventBus.fire(NavEvent(1));
 
+  void _openRecharge(BuildContext context) {
+    if (!PlatformSession.isLoggedIn) {
+      Routes.navigateTo(context, Routes.login);
+      return;
+    }
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const RechargePage()));
+  }
+
   void _openProfile(BuildContext context) {
     if (!PlatformSession.isLoggedIn) {
       Routes.navigateTo(context, Routes.login);
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProfilePage()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
   }
 
   void _openRewards(BuildContext context, {String title = '钱包'}) {
@@ -232,8 +243,9 @@ class Me extends ConsumerWidget {
                           '意见反馈',
                           onTap: () {
                             Navigator.of(sheetContext).pop();
-                            locator<TelAndSmsService>()
-                                .sendEmail('leetomlee123@gmail.com');
+                            locator<TelAndSmsService>().sendEmail(
+                              'leetomlee123@gmail.com',
+                            );
                           },
                         ),
                         _settingRow(
@@ -401,9 +413,9 @@ class _IdentityRow extends StatelessWidget {
           Routes.navigateTo(context, Routes.login);
           return;
         }
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const ProfilePage()),
-        );
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
       },
       child: Container(
         constraints: const BoxConstraints(minHeight: 112),
@@ -420,10 +432,7 @@ class _IdentityRow extends StatelessWidget {
                       login ? (user?.displayName ?? '书友') : '登录 / 注册',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18,
-                        color: p.ink,
-                      ),
+                      style: TextStyle(fontSize: 18, color: p.ink),
                     ),
                   ),
                   const SizedBox(width: 7),
@@ -437,9 +446,7 @@ class _IdentityRow extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      login
-                          ? (group.isEmpty ? '普通书友' : group)
-                          : '未登录',
+                      login ? (group.isEmpty ? '普通书友' : group) : '未登录',
                       style: TextStyle(
                         fontSize: 10,
                         color: p.dark ? p.inkSecondary : Colors.white,
@@ -465,10 +472,7 @@ class _IdentityRow extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: p.fill,
-      ),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: p.fill),
       clipBehavior: Clip.antiAlias,
       child: url.isNotEmpty
           ? Image.network(
@@ -577,10 +581,7 @@ class _MenuCell extends StatelessWidget {
             const SizedBox(height: 7),
             Text(
               entry.label,
-              style: TextStyle(
-                fontSize: 13,
-                color: palette.ink,
-              ),
+              style: TextStyle(fontSize: 13, color: palette.ink),
             ),
           ],
         ),
@@ -617,19 +618,9 @@ class _RecentSection extends StatelessWidget {
             height: 46,
             child: Row(
               children: [
-                Icon(
-                  CupertinoIcons.time,
-                  size: 17,
-                  color: p.gold,
-                ),
+                Icon(CupertinoIcons.time, size: 17, color: p.gold),
                 const SizedBox(width: 7),
-                Text(
-                  '浏览记录',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: p.ink,
-                  ),
-                ),
+                Text('浏览记录', style: TextStyle(fontSize: 13, color: p.ink)),
                 const Spacer(),
                 Icon(
                   CupertinoIcons.chevron_right,
@@ -700,11 +691,7 @@ class _RecentSection extends StatelessWidget {
       alignment: Alignment.center,
       child: Column(
         children: [
-          Icon(
-            CupertinoIcons.time,
-            size: 30,
-            color: p.inkTertiary,
-          ),
+          Icon(CupertinoIcons.time, size: 30, color: p.inkTertiary),
           const SizedBox(height: 8),
           Text(
             '还没有浏览记录',

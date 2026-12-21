@@ -51,6 +51,7 @@ class BookReader extends StatefulWidget {
     this.labels = const ReaderLabels(),
     this.flipMenuTypes = FlipType.values,
     this.startChapter,
+    this.resolveStartChapter,
     this.startCharOffset,
     this.onChapterChanged,
     this.onPositionChanged,
@@ -69,6 +70,7 @@ class BookReader extends StatefulWidget {
     this.enableTextSelection = true,
     this.isChapterLocked,
     this.chapterLockBuilder,
+    this.chapterErrorBuilder,
     this.lockRefresh,
     this.chapterEndBuilder,
     this.chapterEndReserve = 96,
@@ -101,8 +103,10 @@ class BookReader extends StatefulWidget {
   /// 指定起始章；为空时优先使用 [progressStore] 中恢复的位置
   final int? startChapter;
 
-  /// 指定起始章内字符偏移（配合 [startChapter] 使用，如从书签跳转定位到某页）。
-  /// 仅当 [startChapter] 非空时生效；为空则视为 0（章首）。
+  /// 清单加载后解析起始章，优先于 [startChapter]。目标失效时可抛出错误。
+  final int Function()? resolveStartChapter;
+
+  /// 指定起始章内字符偏移（如从书签跳转定位到某页）。须指定起始章；默认为章首。
   final int? startCharOffset;
 
   /// 当前阅读章节变化回调
@@ -164,6 +168,9 @@ class BookReader extends StatefulWidget {
   /// 付费章首页底部「解锁块」构建器（如“订阅本章”按钮），样式与点击完全由业务方定义。
   /// 与 [isChapterLocked] 配合使用；未配置则即使判定为锁定也不显示解锁块。
   final ReaderChapterLockBuilder? chapterLockBuilder;
+
+  /// Optional UI for specific chapter loading errors, such as a paywall.
+  final ReaderChapterErrorBuilder? chapterErrorBuilder;
 
   /// 解锁刷新信号：业务方解锁成功、更新自己的锁定状态后触发它（如 `ValueNotifier<int>..value++`），
   /// 阅读器据此重新执行 [isChapterLocked] 判定并展开已解锁章节的整章内容。
@@ -324,6 +331,7 @@ class _BookReaderState extends State<BookReader>
         c.refreshLocks();
       }
     }
+    _controller?.chapterErrorBuilder = widget.chapterErrorBuilder;
     if (!identical(oldWidget.isChapterLocked, widget.isChapterLocked) ||
         !identical(oldWidget.chapterLockBuilder, widget.chapterLockBuilder)) {
       final ReadingController? c = _controller;
@@ -358,6 +366,9 @@ class _BookReaderState extends State<BookReader>
   Future<void> _init() async {
     try {
       final BookManifest manifest = await widget.source.loadManifest();
+      if (!mounted) return;
+      final int? requestedChapter =
+          widget.resolveStartChapter?.call() ?? widget.startChapter;
       final ReadingPosition? saved = await widget.progressStore.load(
         manifest.id,
       );
@@ -367,14 +378,14 @@ class _BookReaderState extends State<BookReader>
           await widget.underlineStore.load(manifest.id);
       final List<Comment> comments =
           await widget.commentStore.load(manifest.id);
-      final int start = widget.startChapter ?? saved?.chapterIndex ?? 0;
-      final int offset = widget.startChapter != null
+      final int start = requestedChapter ?? saved?.chapterIndex ?? 0;
+      final int offset = requestedChapter != null
           ? (widget.startCharOffset ?? 0)
           : (saved?.charOffset ?? 0);
 
       if (!mounted) return;
       final bool useRenderedOffset =
-          widget.startChapter != null || saved?.isLegacyOffset == true;
+          requestedChapter != null || saved?.isLegacyOffset == true;
       final ReadingController controller = ReadingController(
         source: widget.source,
         manifest: manifest,
@@ -386,10 +397,11 @@ class _BookReaderState extends State<BookReader>
       controller.titlePageBuilder = widget.titlePageBuilder;
       controller.isChapterLocked = widget.isChapterLocked;
       controller.chapterLockBuilder = widget.chapterLockBuilder;
+      controller.chapterErrorBuilder = widget.chapterErrorBuilder;
       controller.chapterEndBuilder = widget.chapterEndBuilder;
       controller.chapterEndReserve = widget.chapterEndReserve;
       final isAtBookStart =
-          start == 0 && offset == 0 && widget.startChapter == null;
+          start == 0 && offset == 0 && requestedChapter == null;
       controller.onTitlePage = widget.titlePageBuilder != null &&
           isAtBookStart &&
           (saved?.isTitlePage ?? true);
@@ -756,11 +768,12 @@ class _BookReaderState extends State<BookReader>
     }
     if (c.pages.isEmpty) {
       final int idx = c.chapterIndex;
-      return ReaderStatusPage(
-        theme: t,
-        error: c.hasError(idx),
-        onRetry: () => c.retry(idx),
-      );
+      return buildChapterError(context, c, idx) ??
+          ReaderStatusPage(
+            theme: t,
+            error: c.hasError(idx),
+            onRetry: () => c.retry(idx),
+          );
     }
     // 与横向 / 仿真视图共用同一套页面构造（含付费章解锁块），见 buildReaderPage。
     return buildReaderPage(

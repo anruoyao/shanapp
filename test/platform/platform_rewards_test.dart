@@ -9,9 +9,11 @@ Map<String, Object> _wallet(
   int score, {
   bool checkedIn = true,
   int recommend = 0,
+  int? coins,
 }) => {
   'wallet': {
     'score': score,
+    'coins': ?coins,
     'checked_in': checkedIn,
     'tickets': {'recommend': recommend, 'urge': 2, 'monthly': 3},
   },
@@ -19,7 +21,11 @@ Map<String, Object> _wallet(
 
 void main() {
   test('reads wallet balances and the server check-in state', () {
-    final rewards = PlatformRewards.tryParse(_wallet(90, checkedIn: false));
+    final rewards = PlatformRewards.tryParse(
+      _wallet(90, checkedIn: false, coins: 502),
+    );
+    expect(rewards?.coins, 502);
+    expect(PlatformRewards.tryParse(_wallet(90))?.coins, isNull);
     expect(rewards?.score, 90);
     expect(rewards?.checkedIn, false);
     expect(rewards?.tickets, {
@@ -91,11 +97,43 @@ void main() {
       expect(requests[1].data, isEmpty);
       expect(requests[2].data, {
         'type': 'recommend',
+        'currency': 'score',
         'request_id': matches(r'^[0-9a-f]{32}$'),
       });
       expect(requests[3].data, requests[2].data);
     },
   );
+
+  test('new monthly exchanges opt into coins, legacy retries do not', () async {
+    final requests = <RequestOptions>[];
+    final api = PlatformApi(
+      dio: Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              requests.add(options);
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  data: {'code': 0, 'data': _wallet(90, coins: 2)},
+                ),
+              );
+            },
+          ),
+        ),
+    );
+    final exchange = PlatformTicketExchange.create(PlatformTicket.monthly);
+    final payload = exchange.toJson();
+    expect(payload['currency'], 'coins');
+    final restored = PlatformTicketExchange.tryParse(payload)!;
+    expect((await api.exchangeTicket(_account, restored)).coins, 2);
+    expect(requests.single.data, payload);
+
+    final legacyPayload = {...payload}..remove('currency');
+    final legacy = PlatformTicketExchange.tryParse(legacyPayload)!;
+    await api.exchangeTicket(_account, legacy);
+    expect(requests.last.data, legacyPayload);
+  });
 
   test('wallet conflicts preserve the authoritative balances', () async {
     var attempts = 0;

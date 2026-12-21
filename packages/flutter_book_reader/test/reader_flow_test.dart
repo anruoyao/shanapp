@@ -1028,6 +1028,41 @@ void main() {
         reason: '带偏移打开应定位到章内对应页，而非章首第一页');
   });
 
+  testWidgets('延迟解析起始章可覆盖旧序号并保留书签偏移', (tester) async {
+    final source = _ManifestAwareSource();
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(
+        source: source,
+        startChapter: 0,
+        resolveStartChapter: () {
+          expect(source.manifestLoaded, isTrue);
+          return 1;
+        },
+        startCharOffset: 100000,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('第 2 章'), findsWidgets);
+    expect(find.text('40.0%'), findsOneWidget);
+  });
+
+  testWidgets('起始章已删除时不回退到过期的章节序号', (tester) async {
+    final source = FakeBookSource();
+    await tester.pumpWidget(MaterialApp(
+      home: BookReader(
+        source: source,
+        labels: ReaderLabels.chinese,
+        startChapter: 0,
+        resolveStartChapter: () => throw StateError('该章节已不在目录中'),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(source.bodyLoadCountByChapter, isEmpty);
+    expect(find.text(ReaderLabels.chinese.retry), findsOneWidget);
+  });
+
   testWidgets('付费章：连续锁定章中解锁一章后，可向前翻回上一锁定章而不卡死', (WidgetTester tester) async {
     // 第 3/4/5 章（index 2/3/4）付费，仅解锁第 4 章（index 3），从它打开。
     final Set<int> unlocked = <int>{3};
@@ -1062,6 +1097,17 @@ void main() {
     expect(find.byKey(const ValueKey<String>('lock')), findsOneWidget,
         reason: '翻回的上一章仍锁定，应显示其锁定首页');
   });
+}
+
+class _ManifestAwareSource extends FakeBookSource {
+  bool manifestLoaded = false;
+
+  @override
+  Future<BookManifest> loadManifest() async {
+    final manifest = await super.loadManifest();
+    manifestLoaded = true;
+    return manifest;
+  }
 }
 
 class _DelayedNextChapterSource extends FakeBookSource {
