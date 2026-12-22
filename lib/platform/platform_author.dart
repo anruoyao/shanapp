@@ -110,6 +110,22 @@ class PlatformAuthorBook {
     2 => '待审核',
     _ => '未知状态',
   };
+
+  String get contractStatusLabel {
+    if (signed ||
+        contractStatus == 'signed' ||
+        contractStatus == 'legacy_signed') {
+      return '已签约';
+    }
+    return switch (contractStatus) {
+      'none' => '未签约',
+      'pending_editor' => '等待编辑确认',
+      'pending_author' => '等待作者确认',
+      'cancelled' => '签约已取消',
+      'rejected' => '签约未通过',
+      _ => '签约状态未知',
+    };
+  }
 }
 
 List<String> _authorCharacterNames(Object? value) {
@@ -247,6 +263,67 @@ class PlatformAuthorChapter {
   };
 }
 
+/// A server-synchronised draft for a not-yet-created chapter.
+class PlatformAuthorChapterDraft {
+  const PlatformAuthorChapterDraft({
+    required this.id,
+    required this.accountId,
+    required this.bookId,
+    required this.createKey,
+    required this.title,
+    required this.content,
+    required this.authorNote,
+    required this.muted,
+    required this.revision,
+    required this.updatedAtMs,
+  });
+
+  static PlatformAuthorChapterDraft? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final json = platformMap(value);
+    final id = platformInt(json['id']);
+    final accountId = platformInt(json['account_id']);
+    final bookId = platformInt(json['book_id']);
+    final createKey = platformStr(json['create_key']);
+    final title = platformStr(json['title']);
+    final content = json['content'];
+    final revision = platformInt(json['revision']);
+    if (id <= 0 ||
+        accountId <= 0 ||
+        bookId <= 0 ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(createKey) ||
+        title.trim().isEmpty ||
+        content is! String ||
+        content.trim().isEmpty ||
+        revision <= 0) {
+      return null;
+    }
+    return PlatformAuthorChapterDraft(
+      id: id,
+      accountId: accountId,
+      bookId: bookId,
+      createKey: createKey,
+      title: title,
+      content: content,
+      authorNote: platformStr(json['author_say']),
+      muted: platformBool(json['picker_muted']),
+      revision: revision,
+      updatedAtMs: platformInt(json['updated_at_ms']),
+    );
+  }
+
+  final int id;
+  final int accountId;
+  final int bookId;
+  final String createKey;
+  final String title;
+  final String content;
+  final String authorNote;
+  final bool muted;
+  final int revision;
+  final int updatedAtMs;
+}
+
 class PlatformAuthorWork {
   const PlatformAuthorWork({required this.book, required this.chapters});
 
@@ -317,6 +394,8 @@ class PlatformAuthorChapterEdit {
     required this.content,
     this.authorNote = '',
     this.scheduledAt,
+    this.draftCreateKey,
+    this.draftRevision = 0,
   });
 
   final int bookId;
@@ -325,6 +404,8 @@ class PlatformAuthorChapterEdit {
   final String content;
   final String authorNote;
   final String? scheduledAt;
+  final String? draftCreateKey;
+  final int draftRevision;
 
   Map<String, dynamic> toJson() => {
     'book_id': bookId,
@@ -333,6 +414,10 @@ class PlatformAuthorChapterEdit {
     'content': content,
     'author_say': authorNote,
     if (scheduledAt != null) 'scheduled_at': scheduledAt,
+    if (chapterId == 0 && draftCreateKey != null)
+      'draft_create_key': draftCreateKey,
+    if (chapterId == 0 && draftCreateKey != null)
+      'draft_revision': draftRevision,
   };
 }
 

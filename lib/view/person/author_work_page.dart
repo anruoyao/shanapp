@@ -5,6 +5,8 @@ import 'package:book/platform/platform_author.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/view/person/author_editor_page.dart';
 import 'package:book/view/person/author_page_components.dart';
+import 'package:book/view/person/author_studio_theme.dart';
+import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/material.dart';
 
 class AuthorWorkPage extends StatefulWidget {
@@ -60,7 +62,8 @@ abstract class _WorkState<T extends StatefulWidget>
     }
   }
 
-  Widget buildBody(List<Widget> children) => !isCurrent
+  Widget buildBody(List<Widget> children, {required Widget skeleton}) =>
+      !isCurrent
       ? accountChanged()
       : RefreshIndicator(
           onRefresh: load,
@@ -68,19 +71,22 @@ abstract class _WorkState<T extends StatefulWidget>
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(12),
             children: [
-              if (busy) const LinearProgressIndicator(),
-              if (error != null) ...[
-                AuthorNotice(
-                  icon: Icons.sync_problem_outlined,
-                  message: error!,
-                  action: OutlinedButton(
-                    onPressed: busy ? null : load,
-                    child: const Text('重新加载'),
+              if (work == null && busy && error == null)
+                skeleton
+              else ...[
+                if (error != null) ...[
+                  AuthorNotice(
+                    icon: Icons.sync_problem_outlined,
+                    message: error!,
+                    action: OutlinedButton(
+                      onPressed: busy ? null : load,
+                      child: const Text('重新加载'),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
+                  const SizedBox(height: 12),
+                ],
+                if (work != null) ...children,
               ],
-              ...children,
             ],
           ),
         );
@@ -98,11 +104,13 @@ class _AuthorWorkPageState extends _WorkState<AuthorWorkPage> {
     if (busy || !checkOwner()) return;
     final result = await Navigator.of(context).push<PlatformAuthorBook>(
       MaterialPageRoute(
-        builder: (_) => AuthorBookEditorPage(
-          api: api,
-          account: owner,
-          categories: widget.categories,
-          book: book,
+        builder: (_) => AuthorStudioTheme(
+          child: AuthorBookEditorPage(
+            api: api,
+            account: owner,
+            categories: widget.categories,
+            book: book,
+          ),
         ),
       ),
     );
@@ -118,8 +126,9 @@ class _AuthorWorkPageState extends _WorkState<AuthorWorkPage> {
     if (busy || !checkOwner()) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            AuthorChaptersPage(api: api, account: owner, bookId: bookId),
+        builder: (_) => AuthorStudioTheme(
+          child: AuthorChaptersPage(api: api, account: owner, bookId: bookId),
+        ),
       ),
     );
     if (mounted) await load();
@@ -171,7 +180,7 @@ class _AuthorWorkPageState extends _WorkState<AuthorWorkPage> {
                                   book.statusLabel,
                                   highlight: book.status == 1,
                                 ),
-                                AuthorStatus(book.signed ? '已签约' : '未签约'),
+                                AuthorStatus(book.contractStatusLabel),
                                 AuthorStatus(book.completed ? '完结' : '连载'),
                               ],
                             ),
@@ -234,7 +243,7 @@ class _AuthorWorkPageState extends _WorkState<AuthorWorkPage> {
               label: const Text('进入章节管理'),
             ),
           ],
-        ]),
+        ], skeleton: const _AuthorWorkSkeleton()),
       ),
     );
   }
@@ -298,11 +307,13 @@ class _AuthorChaptersPageState extends _WorkState<AuthorChaptersPage> {
     if (busy || book == null || !checkOwner()) return;
     final result = await Navigator.of(context).push<PlatformAuthorChapter>(
       MaterialPageRoute(
-        builder: (_) => AuthorChapterEditorPage(
-          api: api,
-          account: owner,
-          book: book,
-          chapterId: chapter?.id,
+        builder: (_) => AuthorStudioTheme(
+          child: AuthorChapterEditorPage(
+            api: api,
+            account: owner,
+            book: book,
+            chapterId: chapter?.id,
+          ),
         ),
       ),
     );
@@ -396,7 +407,7 @@ class _AuthorChaptersPageState extends _WorkState<AuthorChaptersPage> {
                   const SizedBox(height: 6),
                 ],
             ],
-          ]),
+          ], skeleton: const _AuthorChaptersSkeleton()),
         ),
         bottomNavigationBar: isCurrent && detail != null
             ? SafeArea(
@@ -469,5 +480,161 @@ class _AuthorChaptersPageState extends _WorkState<AuthorChaptersPage> {
     onTap: busy
         ? null
         : () => _selecting ? _toggle(chapter.id) : _edit(chapter),
+  );
+}
+
+class _AuthorWorkSkeleton extends StatelessWidget {
+  const _AuthorWorkSkeleton();
+
+  @override
+  Widget build(BuildContext context) => SkeletonShimmer(
+    child: Column(
+      children: [
+        _WorkSkeletonSurface(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SkeletonBox(width: 74, height: 100, radius: 12),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SkeletonBox(width: 154, height: 21, radius: 7),
+                    const SizedBox(height: 12),
+                    const SkeletonBox(width: 96, height: 12),
+                    const SizedBox(height: 15),
+                    const Row(
+                      children: [
+                        SkeletonBox(width: 58, height: 23, radius: 12),
+                        SizedBox(width: 8),
+                        SkeletonBox(width: 65, height: 23, radius: 12),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _WorkSkeletonSurface(
+          child: Column(
+            children: [
+              const _SkeletonListRow(),
+              Divider(height: 1, color: SkeletonBox.baseColor(context)),
+              const _SkeletonListRow(),
+              Divider(height: 1, color: SkeletonBox.baseColor(context)),
+              const _SkeletonListRow(),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        const SkeletonBox(height: 48, radius: 24),
+      ],
+    ),
+  );
+}
+
+class _AuthorChaptersSkeleton extends StatelessWidget {
+  const _AuthorChaptersSkeleton();
+
+  @override
+  Widget build(BuildContext context) => SkeletonShimmer(
+    child: Column(
+      children: [
+        _WorkSkeletonSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SkeletonBox(width: 184, height: 19, radius: 7),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const SkeletonBox(width: 68, height: 13),
+                  const SizedBox(width: 12),
+                  SkeletonBox(width: 78, height: 13, radius: 7),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (var index = 0; index < 6; index++) ...[
+          _WorkSkeletonSurface(
+            padding: const EdgeInsets.fromLTRB(16, 15, 14, 15),
+            child: const Row(
+              children: [
+                SkeletonBox(width: 27, height: 27, radius: 14),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SkeletonBox(height: 15, radius: 7),
+                      SizedBox(height: 9),
+                      SkeletonBox(width: 116, height: 11, radius: 6),
+                    ],
+                  ),
+                ),
+                SizedBox(width: 15),
+                SkeletonBox(width: 16, height: 16, radius: 8),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        const SizedBox(height: 7),
+        const SkeletonBox(height: 48, radius: 24),
+      ],
+    ),
+  );
+}
+
+class _WorkSkeletonSurface extends StatelessWidget {
+  const _WorkSkeletonSurface({required this.child, this.padding});
+
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = StudioPalette.of(context);
+    return Container(
+      width: double.infinity,
+      padding: padding ?? const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: palette.line),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _SkeletonListRow extends StatelessWidget {
+  const _SkeletonListRow();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+    child: Row(
+      children: [
+        SkeletonBox(width: 24, height: 24, radius: 12),
+        SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonBox(width: 126, height: 14, radius: 7),
+              SizedBox(height: 8),
+              SkeletonBox(width: 82, height: 11, radius: 6),
+            ],
+          ),
+        ),
+        SkeletonBox(width: 16, height: 16, radius: 8),
+      ],
+    ),
   );
 }

@@ -28,6 +28,18 @@ const _chapter = {
 };
 
 void main() {
+  test('new chapter submission carries the cloud draft revision', () {
+    final payload = const PlatformAuthorChapterEdit(
+      bookId: 42,
+      title: '新章节',
+      content: '正文',
+      draftCreateKey: '0123456789abcdef0123456789abcdef',
+      draftRevision: 7,
+    ).toJson();
+    expect(payload['draft_create_key'], '0123456789abcdef0123456789abcdef');
+    expect(payload['draft_revision'], 7);
+  });
+
   test(
     'author API sends captured bearer and agreed management payloads',
     () async {

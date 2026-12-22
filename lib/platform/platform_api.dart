@@ -584,6 +584,160 @@ class PlatformApi {
     }
   }
 
+  /// Reads private chapter drafts for one owned work from the account cloud.
+  Future<List<PlatformAuthorChapterDraft>> authorChapterDrafts(
+    PlatformAccount account,
+    int bookId, {
+    bool includeMuted = true,
+  }) async {
+    final drafts = <PlatformAuthorChapterDraft>[];
+    final seenKeys = <String>{};
+    var afterId = 0;
+    while (true) {
+      final data = platformMap(
+        await _send(
+          'author/drafts',
+          authToken: account.token,
+          query: {
+            'book_id': bookId,
+            'include_muted': includeMuted ? 1 : 0,
+            'after_id': afterId,
+          },
+        ),
+      );
+      if (platformInt(data['account_id']) != account.id ||
+          platformInt(data['book_id']) != bookId ||
+          data['drafts'] is! List) {
+        throw PlatformApiException(-1, '云端草稿返回账号或作品异常');
+      }
+      for (final value in data['drafts'] as List) {
+        final draft = PlatformAuthorChapterDraft.tryParse(value);
+        if (draft == null ||
+            draft.accountId != account.id ||
+            draft.bookId != bookId ||
+            draft.id <= afterId ||
+            !seenKeys.add(draft.createKey)) {
+          throw PlatformApiException(-1, '云端草稿数据格式异常');
+        }
+        drafts.add(draft);
+      }
+      final hasMore = platformBool(data['has_more']);
+      if (!hasMore) break;
+      final nextAfterId = platformInt(data['next_after_id']);
+      if (data['drafts'] is! List ||
+          (data['drafts'] as List).isEmpty ||
+          nextAfterId <= afterId ||
+          nextAfterId != drafts.last.id) {
+        throw PlatformApiException(-1, '云端草稿分页游标异常');
+      }
+      afterId = nextAfterId;
+    }
+    return drafts;
+  }
+
+  Future<PlatformAuthorChapterDraft> saveAuthorChapterDraft(
+    PlatformAccount account, {
+    required int bookId,
+    required String createKey,
+    required String title,
+    required String content,
+    required String authorNote,
+    bool muted = false,
+    required int expectedRevision,
+  }) async {
+    if (bookId <= 0 ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(createKey) ||
+        expectedRevision < 0) {
+      throw PlatformApiException(-1, '草稿保存参数有误');
+    }
+    return _authorDraftResult(
+      account,
+      bookId,
+      await _send(
+        'author/drafts',
+        post: true,
+        authToken: account.token,
+        body: {
+          'action': 'save',
+          'book_id': bookId,
+          'create_key': createKey,
+          'title': title,
+          'content': content,
+          'author_say': authorNote,
+          'muted': muted ? 1 : 0,
+          'expected_revision': expectedRevision,
+        },
+      ),
+    );
+  }
+
+  Future<PlatformAuthorChapterDraft> setAuthorChapterDraftMuted(
+    PlatformAccount account, {
+    required int bookId,
+    required String createKey,
+    required bool muted,
+  }) async {
+    if (bookId <= 0 || !RegExp(r'^[a-f0-9]{32}$').hasMatch(createKey)) {
+      throw PlatformApiException(-1, '草稿提醒设置参数有误');
+    }
+    return _authorDraftResult(
+      account,
+      bookId,
+      await _send(
+        'author/drafts',
+        post: true,
+        authToken: account.token,
+        body: {
+          'action': 'mute',
+          'book_id': bookId,
+          'create_key': createKey,
+          'muted': muted ? 1 : 0,
+        },
+      ),
+    );
+  }
+
+  Future<void> deleteAuthorChapterDraft(
+    PlatformAccount account, {
+    required int bookId,
+    required String createKey,
+  }) async {
+    if (bookId <= 0 || !RegExp(r'^[a-f0-9]{32}$').hasMatch(createKey)) {
+      throw PlatformApiException(-1, '草稿删除参数有误');
+    }
+    final data = platformMap(
+      await _send(
+        'author/drafts',
+        post: true,
+        authToken: account.token,
+        body: {'action': 'delete', 'book_id': bookId, 'create_key': createKey},
+      ),
+    );
+    if (platformInt(data['account_id']) != account.id ||
+        platformInt(data['book_id']) != bookId ||
+        platformStr(data['create_key']) != createKey ||
+        !platformBool(data['deleted'])) {
+      throw PlatformApiException(-1, '云端草稿删除结果异常');
+    }
+  }
+
+  PlatformAuthorChapterDraft _authorDraftResult(
+    PlatformAccount account,
+    int bookId,
+    Object? value,
+  ) {
+    final data = platformMap(value);
+    final draft = PlatformAuthorChapterDraft.tryParse(data['draft']);
+    if (platformInt(data['account_id']) != account.id ||
+        platformInt(data['book_id']) != bookId ||
+        draft == null ||
+        draft.accountId != account.id ||
+        draft.bookId != bookId) {
+      throw PlatformApiException(-1, '云端草稿保存结果异常');
+    }
+    return draft;
+  }
+
   /// Writing calendar for the captured author account. The account token is
   /// passed explicitly so an old screen can never read a newly logged-in
   /// account's calendar.

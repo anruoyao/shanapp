@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:io' as io;
 
-import 'package:book/common/app_colors.dart';
 import 'package:book/common/pic_widget.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_author.dart';
 import 'package:book/platform/platform_session.dart';
+import 'package:book/view/person/author_chapter_draft_sheet.dart';
+import 'package:book/view/person/author_chapter_draft_store.dart';
 import 'package:book/view/person/author_page_components.dart';
+import 'package:book/view/person/author_studio_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -81,22 +84,27 @@ abstract class _AuthorEditorState<T extends StatefulWidget>
     required List<Widget> children,
     Widget? action,
   }) {
-    final p = AppPalette.of(context);
+    final p = StudioPalette.of(context);
     return PopScope(
       canPop: !busy && (!dirty || !isCurrent),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !busy) _confirmDiscard();
       },
       child: Scaffold(
-        backgroundColor: p.canvas,
-        appBar: AppBar(backgroundColor: p.sheet, title: Text(title)),
+        backgroundColor: p.background,
+        appBar: AppBar(
+          backgroundColor: p.background,
+          foregroundColor: p.ink,
+          surfaceTintColor: Colors.transparent,
+          title: Text(title),
+        ),
         body: SafeArea(
           child: !isCurrent
               ? accountChanged()
               : Form(
                   key: form,
                   child: ListView(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                     children: [
                       if (busy) const LinearProgressIndicator(),
                       if (error != null)
@@ -118,7 +126,7 @@ abstract class _AuthorEditorState<T extends StatefulWidget>
             ? null
             : SafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
                   child: action,
                 ),
               ),
@@ -126,6 +134,212 @@ abstract class _AuthorEditorState<T extends StatefulWidget>
     );
   }
 }
+
+class _StudioEditorSection extends StatelessWidget {
+  const _StudioEditorSection({required this.child, this.padding});
+
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = StudioPalette.of(context);
+    return Material(
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: p.line),
+      ),
+      child: Padding(
+        padding: padding ?? const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _StudioSelectionField extends StatelessWidget {
+  const _StudioSelectionField({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.enabled,
+    required this.onChanged,
+    this.validator,
+  });
+
+  final String label;
+  final int? value;
+  final Map<int, String> options;
+  final bool enabled;
+  final ValueChanged<int> onChanged;
+  final FormFieldValidator<int>? validator;
+
+  Future<int?> _choose(BuildContext context) {
+    final p = StudioPalette.of(context);
+    return showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
+      ),
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 2, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+              child: Text(
+                '选择$label',
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .56,
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: options.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
+                itemBuilder: (context, index) {
+                  final entry = options.entries.elementAt(index);
+                  final selected = entry.key == value;
+                  return Material(
+                    color: selected ? p.softAccent : p.background,
+                    borderRadius: BorderRadius.circular(15),
+                    child: ListTile(
+                      minVerticalPadding: 8,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      title: Text(entry.value),
+                      trailing: selected
+                          ? Icon(Icons.check_circle, color: p.accent)
+                          : Icon(Icons.circle_outlined, color: p.muted),
+                      onTap: () => Navigator.of(context).pop(entry.key),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FormField<int>(
+    initialValue: value,
+    validator: validator,
+    builder: (field) {
+      final p = StudioPalette.of(context);
+      final selectedLabel = field.value == null
+          ? '请选择$label'
+          : options[field.value] ?? '当前选择';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: !enabled || options.isEmpty
+                  ? null
+                  : () async {
+                      final selected = await _choose(context);
+                      if (selected == null) return;
+                      field.didChange(selected);
+                      onChanged(selected);
+                    },
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 58),
+                padding: const EdgeInsets.fromLTRB(2, 9, 2, 9),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: field.hasError ? p.danger : p.line,
+                      width: field.hasError ? 1.4 : 1,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            label,
+                            style: TextStyle(color: p.secondary, fontSize: 12),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            selectedLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: field.value == null ? p.muted : p.ink,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.keyboard_arrow_down_rounded, color: p.secondary),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (field.hasError)
+            Padding(
+              padding: const EdgeInsets.only(top: 5, left: 2),
+              child: Text(
+                field.errorText!,
+                style: TextStyle(color: p.danger, fontSize: 12),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+InputDecoration _studioInput(
+  StudioPalette palette,
+  String label, {
+  String? hint,
+  bool alignLabelWithHint = false,
+}) => InputDecoration(
+  labelText: label,
+  hintText: hint,
+  alignLabelWithHint: alignLabelWithHint,
+  filled: false,
+  contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
+  border: UnderlineInputBorder(borderSide: BorderSide(color: palette.line)),
+  enabledBorder: UnderlineInputBorder(
+    borderSide: BorderSide(color: palette.line),
+  ),
+  focusedBorder: UnderlineInputBorder(
+    borderSide: BorderSide(color: palette.accent, width: 1.5),
+  ),
+  errorBorder: UnderlineInputBorder(
+    borderSide: BorderSide(color: palette.danger),
+  ),
+);
 
 class AuthorBookEditorPage extends StatefulWidget {
   const AuthorBookEditorPage({
@@ -313,7 +527,7 @@ class _AuthorBookEditorPageState
         child: Text(widget.book == null ? '创建作品' : '保存修改'),
       ),
       children: [
-        AuthorPanel(
+        _StudioEditorSection(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -321,22 +535,22 @@ class _AuthorBookEditorPageState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(AppDimens.coverRadius),
+                    borderRadius: BorderRadius.circular(12),
                     child: SizedBox(
-                      width: 78,
-                      height: 104,
+                      width: 88,
+                      height: 118,
                       child: _selectedCover == null
                           ? PicWidget(
                               widget.book?.cover ?? '',
-                              width: 78,
-                              height: 104,
-                              radius: AppDimens.coverRadius,
+                              width: 88,
+                              height: 118,
+                              radius: 12,
                             )
                           : Image.file(
                               io.File(_selectedCover!.path),
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => ColoredBox(
-                                color: AppPalette.of(context).canvas,
+                                color: StudioPalette.of(context).inset,
                                 child: const Icon(Icons.broken_image_outlined),
                               ),
                             ),
@@ -356,7 +570,7 @@ class _AuthorBookEditorPageState
                           '建议使用清晰、符合内容的竖版封面。',
                           style: TextStyle(
                             fontSize: 12,
-                            color: AppPalette.of(context).inkSecondary,
+                            color: StudioPalette.of(context).secondary,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -379,44 +593,35 @@ class _AuthorBookEditorPageState
                 enabled: !busy,
                 onChanged: changed,
                 validator: (value) => validateText(value, 100),
-                decoration: const InputDecoration(labelText: '作品名称 *'),
+                decoration: _studioInput(
+                  StudioPalette.of(context),
+                  '作品名称 *',
+                  hint: '给作品取一个名字',
+                ),
               ),
               const SizedBox(height: 16),
-              DropdownButtonFormField<int>(
-                initialValue: _categoryId,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: '作品分类 *'),
-                items: [
-                  for (final entry in labels.entries)
-                    DropdownMenuItem(
-                      value: entry.key,
-                      child: Text(entry.value, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: busy || labels.isEmpty
-                    ? null
-                    : (id) => setState(() {
-                        _categoryId = id;
-                        dirty = true;
-                      }),
+              _StudioSelectionField(
+                label: '作品分类 *',
+                value: _categoryId,
+                options: labels,
+                enabled: !busy,
+                onChanged: (id) => setState(() {
+                  _categoryId = id;
+                  dirty = true;
+                }),
                 validator: (id) => id == null ? '请选择作品分类' : null,
               ),
               if (labels.isEmpty) const Text('暂无可选分类，请返回作者中心刷新。'),
               const SizedBox(height: 16),
-              DropdownButtonFormField<int>(
-                initialValue: _appChannel,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: '目标读者 *'),
-                items: const [
-                  DropdownMenuItem(value: 1, child: Text('男频')),
-                  DropdownMenuItem(value: 2, child: Text('女频')),
-                ],
-                onChanged: busy
-                    ? null
-                    : (channel) => setState(() {
-                        _appChannel = channel;
-                        dirty = true;
-                      }),
+              _StudioSelectionField(
+                label: '目标读者 *',
+                value: _appChannel,
+                options: const {1: '男频', 2: '女频'},
+                enabled: !busy,
+                onChanged: (channel) => setState(() {
+                  _appChannel = channel;
+                  dirty = true;
+                }),
                 validator: (channel) =>
                     channel == null ? '请选择目标读者（男频/女频）' : null,
               ),
@@ -428,8 +633,10 @@ class _AuthorBookEditorPageState
                 minLines: 4,
                 maxLines: 8,
                 validator: (value) => validateText(value, 2000),
-                decoration: const InputDecoration(
-                  labelText: '作品简介 *',
+                decoration: _studioInput(
+                  StudioPalette.of(context),
+                  '作品简介 *',
+                  hint: '用几句话介绍作品的世界与故事',
                   alignLabelWithHint: true,
                 ),
               ),
@@ -441,9 +648,10 @@ class _AuthorBookEditorPageState
                 maxLines: 2,
                 validator: (value) =>
                     (value ?? '').runes.length > 140 ? '主角名总长度不得超过140字' : null,
-                decoration: const InputDecoration(
-                  labelText: '主角名',
-                  hintText: '多位主角用逗号分隔，最多3位',
+                decoration: _studioInput(
+                  StudioPalette.of(context),
+                  '主角名',
+                  hint: '多位主角用逗号分隔，最多3位',
                   alignLabelWithHint: true,
                 ),
               ),
@@ -463,9 +671,10 @@ class _AuthorBookEditorPageState
                 enabled: !busy,
                 onChanged: changed,
                 validator: (value) => validateText(value, 500, required: false),
-                decoration: const InputDecoration(
-                  labelText: '标签',
-                  hintText: '多个标签用逗号分隔',
+                decoration: _studioInput(
+                  StudioPalette.of(context),
+                  '标签',
+                  hint: '多个标签用逗号分隔',
                 ),
               ),
               const SizedBox(height: 8),
@@ -486,7 +695,7 @@ class _AuthorBookEditorPageState
         const SizedBox(height: 12),
         Text(
           '创建及修改作品信息需通过平台审核。',
-          style: TextStyle(color: AppPalette.of(context).inkSecondary),
+          style: TextStyle(color: StudioPalette.of(context).secondary),
         ),
       ],
     );
@@ -513,7 +722,8 @@ class AuthorChapterEditorPage extends StatefulWidget {
 }
 
 class _AuthorChapterEditorPageState
-    extends _AuthorEditorState<AuthorChapterEditorPage> {
+    extends _AuthorEditorState<AuthorChapterEditorPage>
+    with WidgetsBindingObserver {
   @override
   PlatformAccount get owner => widget.account;
   final _title = TextEditingController();
@@ -521,6 +731,17 @@ class _AuthorChapterEditorPageState
   final _authorNote = TextEditingController();
   PlatformAuthorChapter? _chapter;
   String? _scheduledAt;
+  final AuthorChapterDraftStore _draftStore = const AuthorChapterDraftStore();
+  late String _draftKey;
+  AuthorChapterDraft? _activeDraft;
+  AuthorChapterDraft? _conflictedDraftMirror;
+  Timer? _draftTimer;
+  Future<void>? _pendingDraftWrite;
+  int _draftRevision = 0;
+  int _draftSavedRevision = -1;
+  bool _draftSaving = false;
+  bool _draftSyncPending = false;
+  String _draftStatus = '输入标题和正文后，停止 3 秒会自动保存';
   bool get _creating => widget.chapterId == null;
   bool get _ready => _creating || _chapter != null;
 
@@ -541,15 +762,387 @@ class _AuthorChapterEditorPageState
   @override
   void initState() {
     super.initState();
-    if (!_creating) _load();
+    WidgetsBinding.instance.addObserver(this);
+    _draftKey = _creating
+        ? AuthorChapterDraft.newDraftKey()
+        : 'chapter-${widget.chapterId}';
+    if (_creating) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_promptForDrafts());
+      });
+    } else {
+      _load();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      unawaited(_saveDraftBeforeSuspension());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _draftTimer?.cancel();
+    if (_creating &&
+        _draftRevision > _draftSavedRevision &&
+        isCurrent &&
+        _title.text.trim().isNotEmpty &&
+        _content.text.trim().isNotEmpty) {
+      final snapshot = AuthorChapterDraft(
+        accountId: owner.id,
+        bookId: widget.book.id,
+        chapterId: 0,
+        draftKey: _draftKey,
+        title: _title.text.trim(),
+        content: _content.text,
+        authorNote: _authorNote.text,
+        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        muted: _activeDraft?.muted ?? false,
+        serverId: _activeDraft?.serverId ?? 0,
+        serverRevision: _activeDraft?.serverRevision ?? 0,
+        syncedFingerprint: _activeDraft?.syncedFingerprint ?? '',
+      );
+      final pending = _pendingDraftWrite;
+      final ownerAccount = owner;
+      unawaited(() async {
+        try {
+          if (pending != null) await pending;
+          if (PlatformSession.account != ownerAccount) return;
+          await _draftStore.save(snapshot);
+        } on Object {
+          // Route disposal must stay synchronous; the next editor launch can
+          // still surface any previously persisted draft.
+        }
+      }());
+    }
     _title.dispose();
     _content.dispose();
     _authorNote.dispose();
     super.dispose();
+  }
+
+  @override
+  void changed([Object? value]) {
+    super.changed(value);
+    if (!_creating) return;
+    _draftRevision++;
+    _draftStatus = '有未保存的改动';
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(seconds: 3), () {
+      unawaited(_saveDraft());
+    });
+  }
+
+  Future<List<AuthorChapterDraft>> _readDrafts({required bool includeMuted}) =>
+      _draftStore.syncFor(
+        api: widget.api,
+        account: owner,
+        bookId: widget.book.id,
+        includeMuted: includeMuted,
+      );
+
+  Future<void> _promptForDrafts() async {
+    if (!_creating || !checkOwner()) return;
+    List<AuthorChapterDraft> drafts;
+    try {
+      drafts = await _readDrafts(includeMuted: false);
+    } on Object {
+      drafts = await _draftStore.listFor(
+        accountId: owner.id,
+        bookId: widget.book.id,
+        chapterId: 0,
+        includeMuted: false,
+      );
+      if (mounted && isCurrent && drafts.isNotEmpty) {
+        setState(() => _draftStatus = '云端暂不可用，显示本机恢复草稿');
+      }
+    }
+    if (!mounted || !isCurrent || drafts.isEmpty) return;
+    await _showDraftPicker(drafts, reminderOnly: true);
+  }
+
+  Future<void> _openDraftBox() async {
+    if (!checkOwner()) return;
+    List<AuthorChapterDraft> drafts;
+    var cloudAvailable = true;
+    try {
+      drafts = await _readDrafts(includeMuted: true);
+    } on Object {
+      cloudAvailable = false;
+      drafts = await _draftStore.listFor(
+        accountId: owner.id,
+        bookId: widget.book.id,
+        chapterId: 0,
+      );
+    }
+    if (!mounted || !isCurrent) return;
+    if (drafts.isEmpty) {
+      authorMessage(
+        context,
+        cloudAvailable ? '这部作品还没有保存的章节草稿' : '云端草稿暂不可用，请检查网络后重试',
+      );
+      return;
+    }
+    await _showDraftPicker(drafts, reminderOnly: false);
+  }
+
+  Future<void> _showDraftPicker(
+    List<AuthorChapterDraft> drafts, {
+    required bool reminderOnly,
+  }) async {
+    final selected = await showAuthorChapterDraftSheet(
+      context,
+      drafts: drafts,
+      reminderOnly: reminderOnly,
+      onMute: (draft, muted) async {
+        if (!checkOwner()) throw StateError('登录账号已变更');
+        try {
+          final remote = await widget.api.setAuthorChapterDraftMuted(
+            owner,
+            bookId: widget.book.id,
+            createKey: draft.draftKey,
+            muted: muted,
+          );
+          await _draftStore.save(
+            draft.copyWith(
+              muted: remote.muted,
+              serverId: remote.id,
+              serverRevision: remote.revision,
+              updatedAtMs: remote.updatedAtMs,
+              syncedFingerprint: AuthorChapterDraft.fingerprintFor(
+                draft.title,
+                draft.content,
+                draft.authorNote,
+                remote.muted,
+              ),
+            ),
+          );
+        } on Object {
+          // Keep reminder preferences useful when the cloud API is temporarily
+          // unavailable. The changed fingerprint marks this for a later sync.
+          await _draftStore.setMuted(draft, muted);
+          if (mounted && isCurrent) {
+            setState(() => _draftStatus = '提醒设置仅保存在本机，联网后会同步');
+          }
+        }
+      },
+    );
+    if (!mounted || !isCurrent || selected == null) return;
+    final persistedDrafts = await _draftStore.listFor(
+      accountId: owner.id,
+      bookId: widget.book.id,
+      chapterId: 0,
+    );
+    final persisted = persistedDrafts.where(
+      (draft) => draft.draftKey == selected.draftKey,
+    );
+    final restored = persisted.isEmpty ? selected : persisted.first;
+    if (!mounted || !isCurrent) return;
+    setState(() {
+      _activeDraft = restored;
+      _draftKey = restored.draftKey;
+      _title.text = restored.title;
+      _content.text = restored.content;
+      _authorNote.text = restored.authorNote;
+      _draftRevision = 0;
+      _draftSavedRevision = 0;
+      _draftSyncPending = restored.serverRevision <= 0;
+      _draftStatus = restored.serverRevision > 0
+          ? '已同步到账号云端 · ${restored.savedAtLabel}'
+          : '本机已保存，等待云端同步';
+      dirty = false;
+    });
+  }
+
+  void _scheduleDraftSave() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(seconds: 3), () {
+      unawaited(_saveDraft());
+    });
+  }
+
+  Future<void> _saveDraftBeforeSuspension() async {
+    if (!_creating || !mounted || !isCurrent || busy) return;
+    _draftTimer?.cancel();
+    while (_draftSaving) {
+      final pending = _pendingDraftWrite;
+      if (pending == null) break;
+      try {
+        await pending;
+      } on Object {
+        break;
+      }
+      // Let the current save finish its finally block before inspecting the
+      // revision, otherwise a newer edit can race the old write completion.
+      await Future<void>.delayed(Duration.zero);
+    }
+    if (!mounted || !isCurrent || busy) return;
+    if (_draftSavedRevision != _draftRevision || _draftSyncPending) {
+      await _saveDraft();
+    }
+  }
+
+  Future<void> _saveDraft() async {
+    if (!_creating || !mounted || !isCurrent || busy) return;
+    _draftTimer?.cancel();
+    if (_draftSaving) return;
+    final title = _title.text.trim();
+    final content = _content.text;
+    if (title.isEmpty || content.trim().isEmpty) {
+      setState(() => _draftStatus = '输入标题和正文后，停止 3 秒会自动保存');
+      return;
+    }
+    final revision = _draftRevision;
+    var draft = AuthorChapterDraft(
+      accountId: owner.id,
+      bookId: widget.book.id,
+      chapterId: 0,
+      draftKey: _draftKey,
+      title: title,
+      content: content,
+      authorNote: _authorNote.text,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+      muted: _activeDraft?.muted ?? false,
+      serverId: _activeDraft?.serverId ?? 0,
+      serverRevision: _activeDraft?.serverRevision ?? 0,
+    );
+    _draftSaving = true;
+    _draftSyncPending = true;
+    setState(() => _draftStatus = '正在保存并同步草稿…');
+    final write = _draftStore.save(draft);
+    _pendingDraftWrite = write;
+    try {
+      await write;
+      if (!mounted || !isCurrent) return;
+      _activeDraft = draft;
+      PlatformAuthorChapterDraft? remote;
+      try {
+        remote = await widget.api.saveAuthorChapterDraft(
+          owner,
+          bookId: widget.book.id,
+          createKey: draft.draftKey,
+          title: draft.title,
+          content: draft.content,
+          authorNote: draft.authorNote,
+          muted: draft.muted,
+          expectedRevision: draft.serverRevision,
+        );
+      } on PlatformApiException catch (error) {
+        if (error.code != 409) rethrow;
+        final prior = _activeDraft;
+        _conflictedDraftMirror = prior;
+        draft = draft.copyWith(
+          draftKey: AuthorChapterDraft.newDraftKey(),
+          serverId: 0,
+          serverRevision: 0,
+          syncedFingerprint: '',
+        );
+        _draftKey = draft.draftKey;
+        // The active server metadata must follow the new key even if its first
+        // upload fails. Otherwise a retry sends the old key's revision to the
+        // fork and creates another conflict/fork each time.
+        _activeDraft = draft;
+        try {
+          remote = await widget.api.saveAuthorChapterDraft(
+            owner,
+            bookId: widget.book.id,
+            createKey: draft.draftKey,
+            title: draft.title,
+            content: draft.content,
+            authorNote: draft.authorNote,
+            muted: draft.muted,
+            expectedRevision: 0,
+          );
+          if (prior != null && prior.draftKey != draft.draftKey) {
+            await _draftStore.delete(prior);
+          }
+          if (mounted && isCurrent) {
+            authorMessage(context, '云端草稿在其他设备更新，已为本次内容另存一份');
+          }
+        } on Object {
+          // The fork still remains in the local recovery store for retry.
+        }
+      }
+      if (remote != null) {
+        draft = draft.copyWith(
+          updatedAtMs: remote.updatedAtMs,
+          muted: remote.muted,
+          serverId: remote.id,
+          serverRevision: remote.revision,
+          syncedFingerprint: AuthorChapterDraft.fingerprintFor(
+            draft.title,
+            draft.content,
+            draft.authorNote,
+            remote.muted,
+          ),
+        );
+        _draftSyncPending = false;
+      }
+      await _draftStore.save(draft);
+      if (remote != null) {
+        _activeDraft = draft;
+        _draftKey = draft.draftKey;
+      }
+      final displaced = _conflictedDraftMirror;
+      if (displaced != null && displaced.storageKey != draft.storageKey) {
+        try {
+          // The fork is already safely persisted under its new local key. The
+          // old cloud row remains available on the server, so its stale local
+          // mirror can be removed even if this upload still needs a retry.
+          await _draftStore.delete(displaced);
+        } on Object {
+          // The next sync will reconcile the old mirror if local cleanup fails.
+        }
+        _conflictedDraftMirror = null;
+      }
+      _draftSavedRevision = revision;
+      if (_draftRevision == revision) {
+        setState(() {
+          dirty = false;
+          _draftStatus = _draftSyncPending
+              ? '本机已保存，云端同步失败；点“保存草稿”重试'
+              : '已同步到账号云端 · ${draft.savedAtLabel}';
+        });
+      } else {
+        setState(() => _draftStatus = '有未同步的改动');
+        _scheduleDraftSave();
+      }
+    } on Object {
+      if (mounted && isCurrent) {
+        setState(() => _draftStatus = '草稿保存失败，可点“保存草稿”重试');
+        if (_draftRevision != revision) _scheduleDraftSave();
+      }
+    } finally {
+      _draftSaving = false;
+      _pendingDraftWrite = null;
+      if (_draftSyncPending && mounted && isCurrent) {
+        _draftStatus = '本机已保存，云端同步失败；点“保存草稿”重试';
+      }
+    }
+  }
+
+  Future<void> _flushDraft() async {
+    _draftTimer?.cancel();
+    while (_draftSaving) {
+      final pending = _pendingDraftWrite;
+      if (pending == null) break;
+      try {
+        await pending;
+      } on Object {
+        break;
+      }
+      await Future<void>.delayed(Duration.zero);
+    }
+    if (!_creating || !mounted || !isCurrent) return;
+    if ((_draftSavedRevision != _draftRevision || _draftSyncPending) &&
+        _title.text.trim().isNotEmpty &&
+        _content.text.trim().isNotEmpty) {
+      await _saveDraft();
+    }
   }
 
   Future<void> _load() async {
@@ -633,9 +1226,11 @@ class _AuthorChapterEditorPageState
         action: '确认提交',
       );
       if (!confirmed || !checkOwner()) return;
+      await _flushDraft();
+      if (!mounted || !checkOwner()) return;
     }
-    await runSave(
-      () => widget.api.saveAuthorChapter(
+    await runSave(() async {
+      final result = await widget.api.saveAuthorChapter(
         owner,
         PlatformAuthorChapterEdit(
           bookId: widget.book.id,
@@ -645,130 +1240,290 @@ class _AuthorChapterEditorPageState
           content: _content.text,
           authorNote: _authorNote.text,
           scheduledAt: _scheduledAt,
+          draftCreateKey: _creating ? _draftKey : null,
+          draftRevision: _creating ? (_activeDraft?.serverRevision ?? 0) : 0,
         ),
-      ),
-    );
+      );
+      if (_creating && _activeDraft != null) {
+        try {
+          await _draftStore.delete(_activeDraft!);
+          _activeDraft = null;
+        } on Object {
+          if (mounted && isCurrent) {
+            authorMessage(context, '章节已提交，本机恢复副本未能自动清理');
+          }
+        }
+      }
+      return result;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    final p = StudioPalette.of(context);
     final words = _content.text.replaceAll(RegExp(r'\s'), '').runes.length;
-    return editorPage(
-      title: _creating ? '新增章节' : '编辑章节',
-      action: !_ready
-          ? null
-          : FilledButton.icon(
-              onPressed: busy ? null : _save,
-              icon: const Icon(Icons.check),
-              label: Text(_creating ? '提交发布' : '保存修改'),
-            ),
-      children: [
-        if (!_ready && !busy)
-          OutlinedButton(onPressed: _load, child: const Text('重新加载章节')),
-        if (_ready) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.book.title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+    return PopScope(
+      canPop: !busy && (!dirty || !isCurrent),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !busy) _confirmDiscard();
+      },
+      child: Scaffold(
+        backgroundColor: p.background,
+        appBar: AppBar(
+          backgroundColor: p.background,
+          foregroundColor: p.ink,
+          surfaceTintColor: Colors.transparent,
+          title: Text(_creating ? '新增章节' : '编辑章节'),
+          actions: [
+            if (_creating)
+              IconButton(
+                tooltip: '章节草稿箱',
+                onPressed: busy ? null : _openDraftBox,
+                icon: const Icon(Icons.drafts_outlined),
               ),
-              if (_chapter != null)
-                AuthorStatus(
-                  _chapter!.statusLabel,
-                  highlight: _chapter!.status == 1,
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          AuthorPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextFormField(
-                  controller: _title,
-                  enabled: !busy,
-                  onChanged: changed,
-                  validator: (value) => validateText(value, 100),
-                  decoration: const InputDecoration(labelText: '章节标题 *'),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '$words 字（不含空白）',
-                  style: TextStyle(fontSize: 12, color: p.inkSecondary),
-                ),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _content,
-                  enabled: !busy,
-                  onChanged: changed,
-                  validator: (value) => validateText(value, 50000),
-                  keyboardType: TextInputType.multiline,
-                  minLines: 12,
-                  maxLines: null,
-                  style: const TextStyle(height: 1.7),
-                  decoration: const InputDecoration(
-                    labelText: '章节正文 *',
-                    hintText: '开始创作……',
-                    alignLabelWithHint: true,
+            if (_chapter != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: Center(
+                  child: AuthorStatus(
+                    _chapter!.statusLabel,
+                    highlight: _chapter!.status == 1,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          AuthorPanel(
-            child: TextFormField(
-              controller: _authorNote,
-              enabled: !busy,
-              onChanged: changed,
-              validator: (value) => validateText(value, 500, required: false),
-              minLines: 3,
-              maxLines: 8,
-              decoration: const InputDecoration(
-                labelText: '作者的话',
-                alignLabelWithHint: true,
-                hintText: '想对读者说的话（选填）',
               ),
-            ),
-          ),
-          if (_canSchedule) ...[
-            const SizedBox(height: 12),
-            AuthorPanel(
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                title: const Text('定时发布（选填）'),
-                subtitle: Text(
-                  _scheduledAt ??
-                      ((_chapter?.scheduledAt.isNotEmpty ?? false)
-                          ? _chapter!.scheduledAt
-                          : '立即提交'),
-                ),
-                onTap: busy ? null : _pickSchedule,
-                trailing: _creating && _scheduledAt != null
-                    ? IconButton(
-                        tooltip: '清除定时',
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                _scheduledAt = null;
-                                dirty = true;
-                              }),
-                        icon: const Icon(Icons.clear),
-                      )
-                    : const Icon(Icons.schedule),
-              ),
-            ),
           ],
-          const SizedBox(height: 12),
-          Text(
-            '提交后将按平台规则审核或发布，请在离开前保存。',
-            style: TextStyle(color: p.inkSecondary),
-          ),
-        ],
-      ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: !isCurrent
+              ? accountChanged()
+              : Form(
+                  key: form,
+                  child: Column(
+                    children: [
+                      if (busy) const LinearProgressIndicator(minHeight: 2),
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                          child: Text(
+                            error!,
+                            style: TextStyle(color: p.danger),
+                          ),
+                        ),
+                      Expanded(
+                        child: !_ready
+                            ? Center(
+                                child: busy
+                                    ? CircularProgressIndicator(color: p.accent)
+                                    : OutlinedButton(
+                                        onPressed: _load,
+                                        child: const Text('重新加载章节'),
+                                      ),
+                              )
+                            : ListView(
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding: const EdgeInsets.fromLTRB(
+                                  22,
+                                  12,
+                                  22,
+                                  26,
+                                ),
+                                children: [
+                                  Text(
+                                    widget.book.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.secondary,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 22),
+                                  TextFormField(
+                                    controller: _title,
+                                    enabled: !busy,
+                                    onChanged: changed,
+                                    validator: (value) =>
+                                        validateText(value, 100),
+                                    textCapitalization:
+                                        TextCapitalization.sentences,
+                                    style: TextStyle(
+                                      color: p.ink,
+                                      fontSize: 23,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    decoration: InputDecoration(
+                                      hintText: '请输入章节标题',
+                                      hintStyle: TextStyle(color: p.muted),
+                                      filled: false,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            vertical: 8,
+                                          ),
+                                      border: UnderlineInputBorder(
+                                        borderSide: BorderSide(color: p.line),
+                                      ),
+                                      enabledBorder: UnderlineInputBorder(
+                                        borderSide: BorderSide(color: p.line),
+                                      ),
+                                      focusedBorder: UnderlineInputBorder(
+                                        borderSide: BorderSide(
+                                          color: p.accent,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      if (_creating)
+                                        Expanded(
+                                          child: Text(
+                                            _draftStatus,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: p.muted,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        const Spacer(),
+                                      Text(
+                                        '$words 字',
+                                        style: TextStyle(
+                                          color: p.secondary,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 15),
+                                  TextFormField(
+                                    controller: _content,
+                                    enabled: !busy,
+                                    onChanged: changed,
+                                    validator: (value) =>
+                                        validateText(value, 50000),
+                                    keyboardType: TextInputType.multiline,
+                                    minLines: 16,
+                                    maxLines: null,
+                                    textAlignVertical: TextAlignVertical.top,
+                                    style: TextStyle(
+                                      color: p.ink,
+                                      fontSize: 17,
+                                      height: 1.8,
+                                    ),
+                                    decoration: InputDecoration(
+                                      hintText: '开始创作……',
+                                      hintStyle: TextStyle(color: p.muted),
+                                      alignLabelWithHint: true,
+                                      filled: false,
+                                      contentPadding: EdgeInsets.zero,
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
+                                  _StudioEditorSection(
+                                    child: TextFormField(
+                                      controller: _authorNote,
+                                      enabled: !busy,
+                                      onChanged: changed,
+                                      validator: (value) => validateText(
+                                        value,
+                                        500,
+                                        required: false,
+                                      ),
+                                      minLines: 2,
+                                      maxLines: 5,
+                                      decoration: _studioInput(
+                                        p,
+                                        '作者的话（选填）',
+                                        hint: '想对读者说的话',
+                                        alignLabelWithHint: true,
+                                      ),
+                                    ),
+                                  ),
+                                  if (_canSchedule) ...[
+                                    const SizedBox(height: 12),
+                                    _StudioEditorSection(
+                                      padding: EdgeInsets.zero,
+                                      child: ListTile(
+                                        title: const Text('定时发布'),
+                                        subtitle: Text(
+                                          _scheduledAt ??
+                                              ((_chapter
+                                                          ?.scheduledAt
+                                                          .isNotEmpty ??
+                                                      false)
+                                                  ? _chapter!.scheduledAt
+                                                  : '立即提交'),
+                                        ),
+                                        onTap: busy ? null : _pickSchedule,
+                                        trailing:
+                                            _creating && _scheduledAt != null
+                                            ? IconButton(
+                                                tooltip: '清除定时',
+                                                onPressed: busy
+                                                    ? null
+                                                    : () => setState(() {
+                                                        _scheduledAt = null;
+                                                        dirty = true;
+                                                      }),
+                                                icon: const Icon(Icons.clear),
+                                              )
+                                            : const Icon(Icons.schedule),
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    '提交后将按平台规则审核或发布。',
+                                    style: TextStyle(
+                                      color: p.secondary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        bottomNavigationBar: !isCurrent || !_ready
+            ? null
+            : SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Row(
+                    children: [
+                      if (_creating) ...[
+                        OutlinedButton.icon(
+                          onPressed: busy ? null : _saveDraft,
+                          icon: const Icon(Icons.save_outlined, size: 18),
+                          label: const Text('保存草稿'),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: busy ? null : _save,
+                          icon: const Icon(Icons.check),
+                          label: Text(_creating ? '提交章节' : '保存修改'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+      ),
     );
   }
 }
