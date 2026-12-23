@@ -23,3 +23,11 @@ class OpenChapters {
   final String name;
   OpenChapters(this.name);
 }
+
+/// A topic was removed by its author; invalidate any visible copies.
+class ClubTopicDeleted {
+  const ClubTopicDeleted(this.topicId, this.authorUserCode);
+
+  final int topicId;
+  final int authorUserCode;
+}

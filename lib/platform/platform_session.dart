@@ -1,6 +1,7 @@
 import 'package:book/common/common.dart';
 import 'package:book/common/local_store.dart';
 import 'package:book/platform/platform_models.dart';
+import 'package:book/platform/platform_profile.dart';
 import 'package:flutter/foundation.dart';
 
 typedef PlatformAccount = ({int id, String token});
@@ -10,9 +11,15 @@ class PlatformSession {
   PlatformSession._();
 
   static final _changes = ValueNotifier<int>(0);
+  static final _profileChanges = ValueNotifier<PlatformUserProfile?>(null);
 
   static ValueListenable<int> get changes => _changes;
   static int get revision => _changes.value;
+
+  /// Confirmed profile changes are independent of the authentication revision.
+  /// The snapshot contains only public fields and is cleared on account switch.
+  static ValueListenable<PlatformUserProfile?> get profileChanges =>
+      _profileChanges;
 
   static String get token => SpUtil.getString(PrefsKeys.platformToken);
 
@@ -42,8 +49,37 @@ class PlatformSession {
       SpUtil.putString(PrefsKeys.platformToken, token),
     ]);
     // SharedPreferences changes its in-memory values before writing to disk.
-    if (account != previous || token != previousToken) _changes.value++;
+    if (account != previous || token != previousToken) {
+      _profileChanges.value = null;
+      _changes.value++;
+    }
     await writes;
+  }
+
+  static bool isCurrent(PlatformAccount owner, int sessionRevision) =>
+      revision == sessionRevision && account == owner;
+
+  /// Merge only the confirmed public fields into the latest cached account.
+  /// There is no asynchronous gap between checking ownership and this write.
+  static Future<void> applyProfile(
+    PlatformAccount owner,
+    int sessionRevision,
+    PlatformUserProfile profile,
+  ) async {
+    if (profile.ucode != owner.id || !isCurrent(owner, sessionRevision)) return;
+    final cached = SpUtil.getObject(PrefsKeys.platformUser);
+    if (cached == null ||
+        (cached['nickname'] == profile.nickname &&
+            cached['avatar'] == profile.avatar)) {
+      return;
+    }
+    final write = SpUtil.putObject(PrefsKeys.platformUser, {
+      ...cached,
+      'nickname': profile.nickname,
+      'avatar': profile.avatar,
+    });
+    _profileChanges.value = profile;
+    await write;
   }
 
   static Future<void> updateWallet(
@@ -67,6 +103,7 @@ class PlatformSession {
       SpUtil.remove(PrefsKeys.platformToken),
       SpUtil.remove(PrefsKeys.platformUser),
     ]);
+    _profileChanges.value = null;
     if (hadToken) _changes.value++;
     await writes;
   }

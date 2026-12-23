@@ -7,7 +7,9 @@ import 'package:book/entity/book_info.dart';
 import 'package:book/model/home_model.dart';
 import 'package:book/model/shelf_model.dart';
 import 'package:book/platform/platform_api.dart';
+import 'package:book/platform/platform_book_reviews.dart';
 import 'package:book/platform/platform_book_support.dart';
+import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
@@ -164,11 +166,12 @@ void main() {
   });
 
   testWidgets(
-    'book details prioritize editor and catalog and limit review input',
+    'book details prioritize editor and catalog and load native reviews',
     (tester) async {
       await _setPhoneSize(tester);
+      final api = _CatalogApi();
       final info = BookInfo(
-        id: 'book_900',
+        id: PlatformConfig.bookKey(900),
         name: '详情测试书',
         author: '测试作者',
         category: '都市',
@@ -212,7 +215,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [shelfModelProvider.overrideWith((_) => _DetailShelf())],
-          child: MaterialApp(home: BookDetail(info)),
+          child: MaterialApp(home: BookDetail(info, api: api)),
         ),
       );
       await tester.pumpAndSettle();
@@ -262,17 +265,17 @@ void main() {
         findsOneWidget,
       );
       final detailsList = find.byType(ListView).first;
-      for (var i = 0; i < 5 && find.text('发表评论').evaluate().isEmpty; i++) {
+      final reviewsTitle = find.text('书评（1）');
+      for (var i = 0; i < 5 && reviewsTitle.evaluate().isEmpty; i++) {
         await tester.drag(detailsList, const Offset(0, -520));
         await tester.pumpAndSettle();
       }
-      expect(find.text('发表评论'), findsOneWidget);
+      expect(reviewsTitle, findsOneWidget);
       expect(find.text('粉丝贡献榜'), findsOneWidget);
       expect(find.text('发红包'), findsOneWidget);
-      expect(find.text('/360'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), '这本书很好看');
-      await tester.pump();
-      expect(find.text('354'), findsOneWidget);
+      expect(find.text('原生书评内容'), findsOneWidget);
+      expect(find.text('写书评'), findsOneWidget);
+      expect(api.reviewBookIds, [900]);
 
       await tester.ensureVisible(find.text('开始阅读'));
       expect(find.text('开始阅读'), findsOneWidget);
@@ -318,7 +321,11 @@ void main() {
     (tester) async {
       await _setPhoneSize(tester);
       final api = _CatalogApi();
-      await tester.pumpWidget(MaterialApp(home: CategoryPage(api: api)));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CategoryPage(initialChannel: 'boy', api: api),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('共27部'), findsOneWidget);
       await tester.tap(find.text('女生'));
@@ -408,8 +415,22 @@ Future<void> _setPhoneSize(WidgetTester tester) async {
 class _CatalogApi extends PlatformApi {
   final channels = <String>[];
   final storeIds = <int>[];
+  final reviewBookIds = <int>[];
   final bookQueries = <(int, String, String, int)>[];
   bool _failedSerial = false;
+
+  @override
+  Future<PlatformBookReviewPage> bookReviews(int bookId, {int page = 1}) async {
+    reviewBookIds.add(bookId);
+    return PlatformBookReviewPage(
+      reviews: const [
+        PlatformBookReview(id: 91, author: '书友甲', text: '原生书评内容'),
+      ],
+      page: page,
+      publicCount: 1,
+      writeBlockReason: '',
+    );
+  }
 
   @override
   Future<PlatformHome> home({String? channel}) async {

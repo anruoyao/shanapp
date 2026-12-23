@@ -67,6 +67,15 @@ void main() {
                   progressReads++;
                 }
                 final data = switch (route) {
+                  'book/reviews' => {
+                    'book_id': bookId,
+                    'page': 1,
+                    'next_page': null,
+                    'total': 0,
+                    'public_count': 0,
+                    'list': [],
+                    'write_block_reason': '',
+                  },
                   'catalog' => {
                     'book_id': bookId,
                     'list': [

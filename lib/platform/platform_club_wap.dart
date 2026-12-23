@@ -21,7 +21,10 @@ class PlatformClubWapParser {
     );
     return PlatformClubFeedPage(
       type: _typeFromDocument(document),
-      items: [for (final card in cards) _topic(card)],
+      items: [
+        ..._pinnedTopics(document),
+        for (final card in cards) _topic(card),
+      ],
       next: _nextFeedCursor(document),
     );
   }
@@ -57,6 +60,9 @@ class PlatformClubWapParser {
       createdAt: _createdAt(card),
       updatedAt: _createdAt(card),
       books: _books(card),
+      images: _images(card),
+      isPinned: card.querySelector('.club-pinned-label') != null,
+      isFeatured: card.querySelector('.club-featured-label') != null,
       likeCount: _likeCount(card),
       liked: false,
     );
@@ -67,10 +73,49 @@ class PlatformClubWapParser {
     final avatar = _absoluteUrl(
       root.querySelector('.club-avatar img')?.attributes['src'],
     );
+    final profileHref = root
+        .querySelector('a[href*="profile/user/"]')
+        ?.attributes['href'];
     return PlatformClubAuthor(
+      userCode: _userCode(profileHref),
       nickname: _looksLikeCloudflarePlaceholder(name) ? '书友' : name,
       avatar: avatar,
     );
+  }
+
+  List<PlatformClubTopic> _pinnedTopics(Document document) {
+    return [
+      for (final row in document.querySelectorAll(
+        '.club-pinned-list .club-pinned-row',
+      ))
+        if (_topicId(row) case final id?)
+          PlatformClubTopic(
+            id: id,
+            title: _text(row.querySelector('.club-pinned-title')),
+            type: _typeFromDocument(document) == 'recommendation'
+                ? 'recommendation'
+                : 'discussion',
+            isPinned: true,
+            isFeatured: row.querySelector('.club-featured-label') != null,
+            isPinnedSummary: true,
+          ),
+    ];
+  }
+
+  List<PlatformClubImage> _images(Element root) {
+    final nodes = root.querySelectorAll(
+      '.club-feed-images img, .club-topic-images img',
+    );
+    return [
+      for (var i = 0; i < nodes.length; i++)
+        PlatformClubImage(
+          position: i + 1,
+          path: nodes[i].attributes['src'] ?? '',
+          url: _absoluteUrl(
+            nodes[i].attributes['src'] ?? nodes[i].parent?.attributes['href'],
+          ),
+        ),
+    ];
   }
 
   List<PlatformClubBook> _books(Element root) {
@@ -128,7 +173,11 @@ class PlatformClubWapParser {
   }
 
   int? _topicId(Element root) {
-    for (final link in root.querySelectorAll('a[href]')) {
+    final links = [
+      if (root.localName == 'a' && root.attributes.containsKey('href')) root,
+      ...root.querySelectorAll('a[href]'),
+    ];
+    for (final link in links) {
       final match = RegExp(
         r'/club/t/([1-9][0-9]*)',
       ).firstMatch(link.attributes['href'] ?? '');
@@ -151,6 +200,13 @@ class PlatformClubWapParser {
       if (id != null) return id;
     }
     return 0;
+  }
+
+  int _userCode(String? href) {
+    final match = RegExp(
+      r'/profile/user/([1-9][0-9]*)/?',
+    ).firstMatch(href ?? '');
+    return int.tryParse(match?.group(1) ?? '') ?? 0;
   }
 
   int _bookId(String? href) {

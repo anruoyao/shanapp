@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:book/common/app_colors.dart';
@@ -17,7 +18,9 @@ import 'package:book/store/providers.dart';
 import 'package:book/view/book/category_page.dart';
 import 'package:book/view/person/author_center_page.dart';
 import 'package:book/view/person/info_page.dart';
+import 'package:book/view/person/profile_edit_page.dart';
 import 'package:book/view/person/profile_page.dart';
+import 'package:book/view/person/public_user_profile_page.dart';
 import 'package:book/view/person/recharge_page.dart';
 import 'package:book/view/person/rewards_page.dart';
 import 'package:book/view/person/message_center_page.dart';
@@ -171,7 +174,23 @@ class Me extends ConsumerWidget {
     }
     Navigator.of(
       context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
+    ).push(MaterialPageRoute<bool>(builder: (_) => const ProfileEditPage()));
+  }
+
+  void _openPublicProfile(BuildContext context) {
+    final userCode = PlatformSession.user?.ucode ?? 0;
+    if (!PlatformSession.isLoggedIn || userCode < 1) {
+      Routes.navigateTo(context, Routes.login);
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PublicUserProfilePage(
+          userCode: userCode,
+          api: PlatformApi.instance,
+        ),
+      ),
+    );
   }
 
   void _openRewards(BuildContext context, {String title = '钱包'}) {
@@ -234,15 +253,7 @@ class Me extends ConsumerWidget {
                           '我的公开主页',
                           onTap: () {
                             Navigator.of(sheetContext).pop();
-                            if (PlatformSession.isLoggedIn) {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const ProfilePage(),
-                                ),
-                              );
-                            } else {
-                              Routes.navigateTo(context, Routes.login);
-                            }
+                            _openPublicProfile(context);
                           },
                         ),
                         _settingRow(
@@ -378,7 +389,7 @@ class Me extends ConsumerWidget {
               final revoke = PlatformApi.instance.logout();
               await PlatformSession.clear();
               await shelf.dropAccountOut();
-              await revoke;
+              unawaited(revoke);
             },
             child: const Text('退出'),
           ),
@@ -413,14 +424,41 @@ class Me extends ConsumerWidget {
 // Identity
 // ---------------------------------------------------------------------------
 
-class _IdentityRow extends StatelessWidget {
+class _IdentityRow extends StatefulWidget {
   const _IdentityRow({required this.palette});
 
   final AppPalette palette;
 
   @override
+  State<_IdentityRow> createState() => _IdentityRowState();
+}
+
+class _IdentityRowState extends State<_IdentityRow> {
+  @override
+  void initState() {
+    super.initState();
+    PlatformSession.profileChanges.addListener(_profileChanged);
+  }
+
+  @override
+  void dispose() {
+    PlatformSession.profileChanges.removeListener(_profileChanged);
+    super.dispose();
+  }
+
+  void _profileChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _openProfile(BuildContext context) {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final p = palette;
+    final p = widget.palette;
     final user = PlatformSession.user;
     final login = PlatformSession.isLoggedIn;
     final group = (user?.group ?? '').trim();
@@ -432,9 +470,7 @@ class _IdentityRow extends StatelessWidget {
           Routes.navigateTo(context, Routes.login);
           return;
         }
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const ProfilePage()));
+        _openProfile(context);
       },
       child: Container(
         constraints: const BoxConstraints(minHeight: 112),
@@ -487,7 +523,7 @@ class _IdentityRow extends StatelessWidget {
   }
 
   Widget _avatar(String url, {required double size}) {
-    final p = palette;
+    final p = widget.palette;
     return Container(
       width: size,
       height: size,

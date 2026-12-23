@@ -14,6 +14,7 @@ import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/store/providers.dart';
 import 'package:book/view/book/book_character_strip.dart';
+import 'package:book/view/book/book_review_section.dart';
 import 'package:book/view/book/book_support_page.dart';
 import 'package:book/view/book/subscription_flow.dart';
 import 'package:book/view/person/profile_page.dart';
@@ -46,13 +47,6 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   bool _openingReader = false;
   final _subscription = SubscriptionFlow();
   PlatformBookSupport? _updatedSupport;
-  final _commentController = TextEditingController();
-
-  @override
-  void dispose() {
-    _commentController.dispose();
-    super.dispose();
-  }
 
   BookInfo get info => widget._bookInfo;
 
@@ -88,6 +82,12 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   Widget build(BuildContext context) {
     if (_progressAccount != PlatformSession.account) _loadReadingProgress();
     final support = _updatedSupport ?? info.support;
+    final reviewBookId =
+        info.sourceUrl == PlatformConfig.sourceUrl ||
+            info.id.startsWith(PlatformConfig.bookIdPrefix)
+        ? PlatformConfig.bookIdOf(info.id) ??
+              PlatformConfig.bookIdOf(info.bookUrl)
+        : null;
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -143,12 +143,14 @@ class _BookDetailState extends ConsumerState<BookDetail> {
               ],
               const SizedBox(height: 8),
               _RedPacketSection(palette: p, onTap: _comingSoon),
-              const SizedBox(height: 8),
-              _CommentSection(
-                palette: p,
-                controller: _commentController,
-                onSubmit: _submitComment,
-              ),
+              if (reviewBookId != null && reviewBookId > 0) ...[
+                const SizedBox(height: 8),
+                BookReviewSection(
+                  api: widget.api ?? PlatformApi.instance,
+                  bookId: reviewBookId,
+                  bookTitle: info.name,
+                ),
+              ],
               const SizedBox(height: 20),
             ],
           ),
@@ -226,19 +228,6 @@ class _BookDetailState extends ConsumerState<BookDetail> {
       await Routes.navigateTo(context, Routes.login);
     }
     if (mounted) setState(_loadReadingProgress);
-  }
-
-  void _submitComment() {
-    final text = _commentController.text.trim();
-    if (text.isEmpty) {
-      BotToast.showText(text: '请输入书评');
-      return;
-    }
-    if (text.characters.length > 360) {
-      BotToast.showText(text: '书评不能超过360字');
-      return;
-    }
-    BotToast.showText(text: '书评发布暂未开放');
   }
 
   Future<void> _openRead() async {
@@ -1461,119 +1450,6 @@ class _RedPacketSection extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _CommentSection extends StatefulWidget {
-  const _CommentSection({
-    required this.palette,
-    required this.controller,
-    required this.onSubmit,
-  });
-
-  final AppPalette palette;
-  final TextEditingController controller;
-  final VoidCallback onSubmit;
-
-  @override
-  State<_CommentSection> createState() => _CommentSectionState();
-}
-
-class _CommentSectionState extends State<_CommentSection> {
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_update);
-  }
-
-  @override
-  void didUpdateWidget(covariant _CommentSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_update);
-      widget.controller.addListener(_update);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_update);
-    super.dispose();
-  }
-
-  void _update() => setState(() {});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final count = widget.controller.text.characters.length;
-    return Container(
-      color: p.sheet,
-      padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SectionTitle(text: '发表评论', palette: p),
-          const SizedBox(height: 10),
-          TextField(
-            controller: widget.controller,
-            maxLength: 360,
-            maxLines: 4,
-            minLines: 4,
-            decoration: InputDecoration(
-              counterText: '',
-              border: const OutlineInputBorder(borderRadius: BorderRadius.zero),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.zero,
-                borderSide: BorderSide(color: p.hairline),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.zero,
-                borderSide: BorderSide(color: p.accent),
-              ),
-              contentPadding: const EdgeInsets.all(8),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              FilledButton(
-                onPressed: widget.onSubmit,
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.black,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                ),
-                child: const Text('提交评论'),
-              ),
-              const Spacer(),
-              Text(
-                '剩余字数: ',
-                style: TextStyle(fontSize: 11, color: p.inkSecondary),
-              ),
-              Text(
-                '${360 - count}',
-                style: TextStyle(fontSize: 16, color: p.sectionAccent),
-              ),
-              Text(
-                '/360',
-                style: TextStyle(fontSize: 11, color: p.inkSecondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 30),
-          Center(
-            child: Text(
-              '暂无评论，快来抢占头条吧！',
-              style: TextStyle(fontSize: 12, color: p.inkSecondary),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _SectionTitle extends StatelessWidget {

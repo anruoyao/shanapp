@@ -29,6 +29,7 @@ void main() {
         {
           'id': 18,
           'author_id': 7,
+          'ucode': 70007,
           'nickname': '书友A',
           'headpic': '/uploads/avatar/a.png',
           'type': 'recommendation',
@@ -38,6 +39,15 @@ void main() {
           'updated_at': '2026-12-21 11:59:00',
           'like_count': 3,
           'liked': true,
+          'is_pinned': 1,
+          'is_featured': true,
+          'images': [
+            {
+              'position': 1,
+              'path': '/club/media/202612/cover.jpg',
+              'url': '/club/media/202612/cover.jpg',
+            },
+          ],
           'books': [
             {
               'id': 99,
@@ -57,8 +67,15 @@ void main() {
     expect(feed.items, hasLength(1));
     final topic = feed.items.single;
     expect(topic.author.id, 7);
+    expect(topic.author.userCode, 70007);
     expect(topic.author.nickname, '书友A');
     expect(topic.author.avatar, '/uploads/avatar/a.png');
+    expect(topic.isPinned, isTrue);
+    expect(topic.isFeatured, isTrue);
+    expect(
+      topic.images.single.url,
+      '${PlatformConfig.webBase}/club/media/202612/cover.jpg',
+    );
     expect(topic.likeCount, 3);
     expect(topic.liked, isTrue);
     expect(topic.books.first.cover, 'https://example.com/cover.jpg');
@@ -176,18 +193,28 @@ void main() {
   test('WAP parser maps public feed cards and pagination cursor', () {
     final page = PlatformClubWapParser().parseFeed('''
       <nav class="club-category-bar">
-        <a class="club-category-pill is-active">推荐</a>
+        <a class="club-category-pill is-active">讨论</a>
       </nav>
+      <section class="club-pinned-list">
+        <a class="club-pinned-row" href="/?pbcode/club/t/17/">
+          <span class="club-pinned-label">置顶</span>
+          <span class="club-pinned-title">重要通知</span>
+          <span class="club-featured-label">精华</span>
+        </a>
+      </section>
       <div class="club-topic-list">
         <article class="club-topic-card">
           <div class="club-byline">
-            <a class="club-byline-name">书友甲</a>
+            <a class="club-avatar" href="/?pbcode/profile/user/7654321/"><img src="/avatar.jpg"></a>
+            <a class="club-byline-name" href="/?pbcode/profile/user/7654321/">书友甲</a>
             <time datetime="2026-12-21T12:00:00">2026-12-21 12:00</time>
           </div>
           <a class="club-more-link" href="/club/t/18/"></a>
           <span class="club-tag club-tag--rec">推书</span>
           <h3><a href="/club/t/18/">一本好书</a></h3>
           <a class="club-feed-body" href="/club/t/18/">值得一看</a>
+          <span class="club-featured-label">精华</span>
+          <div class="club-feed-images"><a href="/club/media/202612/a.jpg"><img src="/club/media/202612/a.jpg"></a></div>
           <ul class="club-book-grid">
             <li><a class="club-book-card" href="/?pbcode/contents/67/99.html">
               <span class="club-cover"><img src="/cover.jpg"></span>
@@ -199,14 +226,22 @@ void main() {
       <nav class="club-page-nav"><a rel="next" href="/club/?cursor=2026-12-21%2012%3A00%3A00.000000~18">下一页</a></nav>
     ''');
 
-    expect(page.items.single.id, 18);
-    expect(page.items.single.type, 'recommendation');
-    expect(page.items.single.author.nickname, '书友甲');
-    expect(page.items.single.books.single.id, 99);
+    expect(page.items, hasLength(2));
+    expect(page.items.first.id, 17);
+    expect(page.items.first.isPinned, isTrue);
+    expect(page.items.first.isFeatured, isTrue);
+    expect(page.items.first.isPinnedSummary, isTrue);
+    expect(page.items.last.id, 18);
+    expect(page.items.last.type, 'recommendation');
+    expect(page.items.last.author.nickname, '书友甲');
+    expect(page.items.last.author.userCode, 7654321);
+    expect(page.items.last.isFeatured, isTrue);
     expect(
-      page.items.single.books.single.cover,
-      'https://shbook.top/cover.jpg',
+      page.items.last.images.single.url,
+      '${PlatformConfig.webBase}/club/media/202612/a.jpg',
     );
+    expect(page.items.last.books.single.id, 99);
+    expect(page.items.last.books.single.cover, 'https://shbook.top/cover.jpg');
     expect(page.next, '2026-12-21 12:00:00.000000~18');
   });
 
@@ -297,6 +332,38 @@ void main() {
     expect(find.text('封面暂缺'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.book), findsOneWidget);
   });
+
+  testWidgets('community renders moderation flags and attached images', (
+    tester,
+  ) async {
+    final topic = PlatformClubTopic(
+      id: 3,
+      title: '后台推荐帖子',
+      isPinned: true,
+      isFeatured: true,
+      images: const [PlatformClubImage(url: 'https://example.test/club.jpg')],
+    );
+    final api = _PendingClubApi(topicPage: PlatformClubTopicPage(topic: topic));
+    await tester.pumpWidget(MaterialApp(home: CommunityPage(api: api)));
+    await tester.pump();
+
+    api.requests.single.completer.complete(
+      PlatformClubFeedPage(items: [topic]),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('置顶'), findsOneWidget);
+    expect(find.text('精华'), findsOneWidget);
+    await tester.tap(find.text('后台推荐帖子'));
+    await tester.pumpAndSettle();
+    expect(find.text('主题详情'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Image && widget.semanticLabel == '帖子图片 1',
+      ),
+      findsOneWidget,
+    );
+  });
 }
 
 PlatformClubFeedPage _feedWithTitle(String title) =>
@@ -309,9 +376,18 @@ typedef _ClubFeedRequest = ({
 });
 
 class _PendingClubApi extends PlatformApi {
-  _PendingClubApi() : super(dio: Dio());
+  _PendingClubApi({this.topicPage}) : super(dio: Dio());
 
+  final PlatformClubTopicPage? topicPage;
   final requests = <_ClubFeedRequest>[];
+
+  @override
+  Future<PlatformClubTopicPage> clubTopic(
+    int topicId, {
+    int? after,
+    int? reply,
+    int? repostAfter,
+  }) async => topicPage!;
 
   @override
   Future<PlatformClubFeedPage> clubFeed({String? type, String? cursor}) {

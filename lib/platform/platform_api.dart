@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:book/common/app_log.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/platform/platform_author.dart';
+import 'package:book/platform/platform_book_reviews.dart';
 import 'package:book/platform/platform_book_support.dart';
 import 'package:book/platform/platform_club.dart';
 import 'package:book/platform/platform_club_wap.dart';
@@ -10,9 +11,12 @@ import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_paragraph_comments.dart';
 import 'package:book/platform/platform_payment.dart';
+import 'package:book/platform/platform_profile.dart';
+import 'package:book/platform/platform_public_profile.dart';
 import 'package:book/platform/platform_rewards.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:dio/dio.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 
 /// 平台接口业务错误（`code != 0`）或网络错误。
 class PlatformApiException implements Exception {
@@ -31,6 +35,10 @@ class PlatformApiException implements Exception {
 const _paragraphCommentsRoute = 'chapter/paragraph-comments';
 const _shelfSyncRoute = 'shelf/sync';
 const _readingProgressRoute = 'reading-progress';
+const _bookReviewsRoute = 'book/reviews';
+const _bookReviewDetailRoute = 'book/reviews/detail';
+const _bookReviewCaptchaRoute = 'book/reviews/captcha';
+const _userProfileRoute = 'user/profile';
 
 /// 小说平台 App API 客户端。
 ///
@@ -143,6 +151,144 @@ class PlatformApi {
       PlatformBookDetail.fromJson(
         platformMap(await _get('book', {'id': bookId})),
       );
+
+  Future<PlatformBookReviewPage> bookReviews(int bookId, {int page = 1}) async {
+    if (bookId <= 0) throw PlatformApiException(-1, '平台书籍缺少有效 ID');
+    if (page <= 0) throw PlatformApiException(-1, '书评页码无效');
+    try {
+      return PlatformBookReviewPage.fromJson(
+        await _send(
+          _bookReviewsRoute,
+          query: {'book_id': bookId, 'page': page},
+          authToken: PlatformSession.token,
+        ),
+        bookId: bookId,
+        page: page,
+      );
+    } on FormatException {
+      throw PlatformApiException(-1, '书评列表返回格式异常');
+    }
+  }
+
+  Future<PlatformBookReviewDetail> bookReviewReplies(
+    int reviewId, {
+    int page = 1,
+  }) async {
+    if (reviewId <= 0) throw PlatformApiException(-1, '书评 ID 无效');
+    if (page <= 0) throw PlatformApiException(-1, '回复页码无效');
+    try {
+      return PlatformBookReviewDetail.fromJson(
+        await _send(
+          _bookReviewDetailRoute,
+          query: {'review_id': reviewId, 'page': page},
+          authToken: PlatformSession.token,
+        ),
+        reviewId: reviewId,
+        page: page,
+      );
+    } on FormatException {
+      throw PlatformApiException(-1, '书评详情返回格式异常');
+    }
+  }
+
+  Future<PlatformBookReviewPublication> publishBookReview(
+    int bookId,
+    String text, {
+    PlatformBookReviewCaptchaAnswer? captcha,
+  }) => _publishBookReview(
+    route: _bookReviewsRoute,
+    key: 'book_id',
+    id: bookId,
+    text: text,
+    limit: platformBookReviewLimit,
+    captcha: captcha,
+  );
+
+  Future<PlatformBookReviewPublication> publishBookReviewReply(
+    int reviewId,
+    String text, {
+    int? replyId,
+    PlatformBookReviewCaptchaAnswer? captcha,
+  }) => _publishBookReview(
+    route: _bookReviewDetailRoute,
+    key: 'review_id',
+    id: reviewId,
+    text: text,
+    limit: platformBookReplyLimit,
+    replyId: replyId,
+    captcha: captcha,
+  );
+
+  Future<PlatformBookReviewCaptcha?> bookReviewCaptcha({
+    int? bookId,
+    int? reviewId,
+  }) async {
+    final id = bookId ?? reviewId ?? 0;
+    if ((bookId == null) == (reviewId == null) || id < 1) {
+      throw PlatformApiException(400, '请输入有效的作品或书评');
+    }
+    final token = PlatformSession.token;
+    if (token.isEmpty) throw PlatformApiException(401, '请先登录');
+    try {
+      return PlatformBookReviewCaptcha.fromJson(
+        await _send(
+          _bookReviewCaptchaRoute,
+          post: true,
+          body: {if (bookId != null) 'book_id': id else 'review_id': id},
+          authToken: token,
+        ),
+      );
+    } on PlatformApiException catch (error) {
+      // An administrator can switch verification off while composing.
+      if (error.code == 409) return null;
+      rethrow;
+    } on FormatException {
+      throw PlatformApiException(-1, '验证码返回格式异常');
+    }
+  }
+
+  Future<PlatformBookReviewPublication> _publishBookReview({
+    required String route,
+    required String key,
+    required int id,
+    required String text,
+    required int limit,
+    int? replyId,
+    PlatformBookReviewCaptchaAnswer? captcha,
+  }) async {
+    final token = PlatformSession.token;
+    if (token.isEmpty) throw PlatformApiException(401, '请先登录');
+    if (id <= 0 || (replyId != null && replyId <= 0)) {
+      throw PlatformApiException(400, '书评或回复 ID 无效');
+    }
+    final value = text.trim();
+    if (value.isEmpty || value.runes.length > limit) {
+      throw PlatformApiException(422, '请输入 1 至 $limit 字');
+    }
+    final result = await _send(
+      route,
+      post: true,
+      authToken: token,
+      body: {
+        key: id,
+        'text': value,
+        'reply_id': ?replyId,
+        if (captcha != null) ...{
+          'captcha_id': captcha.id,
+          'captcha_code': captcha.code.trim(),
+        },
+      },
+    );
+    try {
+      return PlatformBookReviewPublication.fromJson(
+        result,
+        targetKey: key,
+        targetId: id,
+      );
+    } on FormatException {
+      throw PlatformApiException(-1, '未能确认是否已发表，请刷新页面查看');
+    }
+  }
 
   Future<PlatformCatalogPage> catalog(
     int bookId, {
@@ -257,6 +403,191 @@ class PlatformApi {
       });
       return PlatformClubWapParser().parseTopic(html, topicId: topicId);
     }
+  }
+
+  Future<PlatformClubTopic> createClubTopic(
+    PlatformAccount account, {
+    required String type,
+    required String title,
+    required String body,
+    required String requestKey,
+    List<XFile> images = const [],
+    List<int> bookIds = const [],
+    ProgressCallback? onSendProgress,
+  }) async {
+    if (images.length > PlatformClubUploadLimits.maxImages) {
+      throw PlatformApiException(422, '每条帖子最多上传 9 张图片');
+    }
+    final form = FormData();
+    form.fields.addAll([
+      MapEntry('type', type),
+      MapEntry('title', title),
+      MapEntry('body', body),
+      MapEntry('request_key', requestKey),
+      for (final id in bookIds) MapEntry('book_ids[]', '$id'),
+    ]);
+    var totalBytes = 0;
+    for (final image in images) {
+      final length = await image.length();
+      if (length <= 0 || length > PlatformClubUploadLimits.maxImageBytes) {
+        throw PlatformApiException(422, '图片不能为空，单张不超过 5 MiB');
+      }
+      totalBytes += length;
+      if (totalBytes > PlatformClubUploadLimits.maxTotalBytes) {
+        throw PlatformApiException(422, '图片合计不能超过 30 MiB');
+      }
+      form.files.add(
+        MapEntry(
+          'images[]',
+          MultipartFile.fromStream(
+            image.openRead,
+            length,
+            filename: image.name,
+          ),
+        ),
+      );
+    }
+    final data = platformMap(
+      await _send(
+        'club/create',
+        post: true,
+        body: form,
+        authToken: account.token,
+        onSendProgress: onSendProgress,
+      ),
+    );
+    final topic = PlatformClubTopic.fromJson(platformMap(data['topic']));
+    if (topic.id <= 0) throw PlatformApiException(-1, '发帖返回格式异常');
+    return topic;
+  }
+
+  /// Soft-delete a topic at the version the author reviewed and confirmed.
+  Future<void> deleteClubTopic(
+    PlatformAccount account, {
+    required int topicId,
+    required int version,
+  }) async {
+    if (account.id < 1 || account.token.isEmpty) {
+      throw PlatformApiException(401, '请先登录');
+    }
+    if (topicId < 1 || version < 1) {
+      throw PlatformApiException(422, '帖子信息已失效，请刷新后再试');
+    }
+    final data = platformMap(
+      await _send(
+        'club/delete',
+        post: true,
+        authToken: account.token,
+        body: {'topic_id': topicId, 'version': version},
+      ),
+    );
+    final deletedId = data['topic_id'];
+    if (deletedId is! int || deletedId != topicId || data['deleted'] != true) {
+      throw PlatformApiException(-1, '未能确认删帖结果，请刷新后查看');
+    }
+  }
+
+  Future<PlatformClubReply> replyToClubTopic(
+    PlatformAccount account, {
+    required int topicId,
+    required String body,
+    required String requestKey,
+  }) => _writeClubResponse(
+    account,
+    topicId: topicId,
+    body: body,
+    requestKey: requestKey,
+    action: 'reply',
+  );
+
+  Future<PlatformClubReply> repostClubTopic(
+    PlatformAccount account, {
+    required int topicId,
+    required String body,
+    required String requestKey,
+  }) => _writeClubResponse(
+    account,
+    topicId: topicId,
+    body: body,
+    requestKey: requestKey,
+    action: 'repost',
+  );
+
+  Future<PlatformClubReply> _writeClubResponse(
+    PlatformAccount account, {
+    required int topicId,
+    required String body,
+    required String requestKey,
+    required String action,
+  }) async {
+    final data = platformMap(
+      await _send(
+        'club/$action',
+        post: true,
+        body: {'topic_id': topicId, 'body': body, 'request_key': requestKey},
+        authToken: account.token,
+      ),
+    );
+    final reply = PlatformClubReply.fromJson(platformMap(data[action]));
+    if (reply.id <= 0 || reply.topicId != topicId) {
+      throw PlatformApiException(-1, '帖子互动返回格式异常');
+    }
+    return reply;
+  }
+
+  Future<PlatformClubLikeState> setClubLike(
+    PlatformAccount account, {
+    required String targetType,
+    required int targetId,
+    required bool liked,
+    required String requestKey,
+  }) async {
+    final data = platformMap(
+      await _send(
+        'club/like',
+        post: true,
+        body: {
+          'target_type': targetType,
+          'target_id': targetId,
+          'liked': liked,
+          'request_key': requestKey,
+        },
+        authToken: account.token,
+      ),
+    );
+    final responseLiked = data['liked'];
+    final responseCount = data['like_count'];
+    if (responseLiked is! bool || responseCount is! int || responseCount < 0) {
+      throw PlatformApiException(-1, '点赞状态返回格式异常');
+    }
+    return PlatformClubLikeState(liked: responseLiked, count: responseCount);
+  }
+
+  Future<PlatformPublicProfile> publicProfile(
+    int userCode, {
+    int worksPage = 1,
+    int postsPage = 1,
+    int reviewsPage = 1,
+    int paragraphsPage = 1,
+  }) async {
+    if (userCode <= 0) throw PlatformApiException(422, '用户编号无效');
+    final data = platformMap(
+      await _send(
+        'user/public-profile',
+        query: {
+          'ucode': userCode,
+          if (worksPage != 1) 'works_page': worksPage,
+          if (postsPage != 1) 'posts_page': postsPage,
+          if (reviewsPage != 1) 'reviews_page': reviewsPage,
+          if (paragraphsPage != 1) 'paragraphs_page': paragraphsPage,
+        },
+        authToken: '',
+      ),
+    );
+    if (platformInt(data['ucode']) != userCode) {
+      throw PlatformApiException(-1, '公开主页返回格式异常');
+    }
+    return PlatformPublicProfile.fromJson(data);
   }
 
   Future<List<PlatformParagraph>> paragraphCommentSummary(int chapterId) async {
@@ -881,6 +1212,92 @@ class PlatformApi {
     return user;
   }
 
+  Future<PlatformUserProfile> fetchProfile(
+    PlatformAccount account, {
+    CancelToken? cancelToken,
+  }) async {
+    _requireProfileAccount(account);
+    return _parseUserProfile(
+      await _send(
+        _userProfileRoute,
+        authToken: account.token,
+        cancelToken: cancelToken,
+      ),
+      account,
+    );
+  }
+
+  /// Update only the provided fields, always using the caller's captured bearer.
+  Future<PlatformUserProfile> updateProfile(
+    PlatformAccount account, {
+    String? nickname,
+    XFile? avatar,
+    ProgressCallback? onSendProgress,
+    CancelToken? cancelToken,
+  }) async {
+    _requireProfileAccount(account);
+    final name = nickname?.trim();
+    if (name == null && avatar == null) {
+      throw PlatformApiException(422, '请修改昵称或选择头像');
+    }
+    if (name != null) {
+      final loginName = PlatformSession.account == account
+          ? PlatformSession.user?.username ?? ''
+          : '';
+      final error = platformProfileNicknameError(name, loginName: loginName);
+      if (error != null) throw PlatformApiException(422, error);
+    }
+    final form = FormData();
+    if (name != null) form.fields.add(MapEntry('nickname', name));
+    if (avatar != null) {
+      try {
+        final image = await PlatformProfileAvatar.read(avatar);
+        form.files.add(
+          MapEntry(
+            'avatar',
+            MultipartFile.fromBytes(
+              image.bytes,
+              filename: 'avatar.${image.extension}',
+              contentType: DioMediaType.parse(image.mimeType),
+            ),
+          ),
+        );
+      } on FormatException catch (error) {
+        throw PlatformApiException(422, error.message);
+      }
+    }
+    final result = _parseUserProfile(
+      await _send(
+        _userProfileRoute,
+        post: true,
+        body: form,
+        authToken: account.token,
+        onSendProgress: onSendProgress,
+        cancelToken: cancelToken,
+      ),
+      account,
+    );
+    if ((name != null && result.nickname != name) ||
+        (avatar != null && result.avatar.isEmpty)) {
+      throw PlatformApiException(-1, '未能确认资料是否已更新，请返回后重新打开核对');
+    }
+    return result;
+  }
+
+  void _requireProfileAccount(PlatformAccount account) {
+    if (account.id < 1 || account.token.trim().isEmpty) {
+      throw PlatformApiException(401, '请先登录');
+    }
+  }
+
+  PlatformUserProfile _parseUserProfile(Object? data, PlatformAccount account) {
+    try {
+      return PlatformUserProfile.fromJson(data, userCode: account.id);
+    } on FormatException catch (error) {
+      throw PlatformApiException(-1, error.message);
+    }
+  }
+
   Future<PlatformSupportResult> supportBook(
     PlatformAccount account,
     PlatformSupportRequest request,
@@ -1046,25 +1463,44 @@ class PlatformApi {
     Object? body,
     bool post = false,
     String? authToken,
+    ProgressCallback? onSendProgress,
+    CancelToken? cancelToken,
   }) async {
     final token = authToken ?? PlatformSession.token;
-    final explicitChapterAuth = route == 'chapter' && authToken != null;
+    final explicitAuth = authToken != null;
+    final reviewRoute =
+        route == _bookReviewsRoute ||
+        route == _bookReviewDetailRoute ||
+        route == _bookReviewCaptchaRoute;
+    final clubWrite = post && route.startsWith('club/');
+    final profileRoute = route == _userProfileRoute;
+    final maskQueryToken =
+        explicitAuth &&
+        (route == 'chapter' ||
+            _dio.options.queryParameters.containsKey('token'));
     try {
       final response = await _dio.request<Object?>(
         PlatformConfig.apiBase,
         data: body,
+        onSendProgress: onSendProgress,
+        cancelToken: cancelToken,
         queryParameters: {
           'r': route,
-          if (explicitChapterAuth) 'token': '',
           ...?query,
+          if (maskQueryToken) 'token': '',
         },
         options: Options(
           method: post ? 'POST' : 'GET',
-          // Dio merges BaseOptions headers into each request. Override any
-          // inherited credentials so an explicit guest request stays anonymous.
+          // Let Dio derive multipart Content-Type with the FormData boundary.
+          contentType: post && (reviewRoute || route == 'club/delete')
+              ? Headers.jsonContentType
+              : null,
+          sendTimeout: body is FormData ? const Duration(minutes: 3) : null,
+          // Dio merges BaseOptions headers into each request. An explicit
+          // bearer (including an empty guest token) must take precedence.
           headers: {
-            if (explicitChapterAuth) ...{'X-Token': null, 'Cookie': null},
-            if (explicitChapterAuth || token.isNotEmpty)
+            if (explicitAuth) ...{'X-Token': null, 'Cookie': null},
+            if (explicitAuth || token.isNotEmpty)
               'Authorization': token.isEmpty ? null : 'Bearer $token',
           },
         ),
@@ -1084,6 +1520,18 @@ class PlatformApi {
       if (code == 404 && route == _shelfSyncRoute && message == '接口不存在') {
         throw PlatformApiException(code, '服务器暂未开放书架同步');
       }
+      if (code == 404 && reviewRoute && message == '接口不存在') {
+        throw PlatformApiException(code, '服务器暂未开放原生书评');
+      }
+      if (code == 404 && route == 'club/delete' && message == '接口不存在') {
+        throw PlatformApiException(501, '服务器暂未开放 App 删帖');
+      }
+      if (code == 404 && clubWrite && message == '接口不存在') {
+        throw PlatformApiException(code, '服务器暂未开放书友圈发布和互动');
+      }
+      if (code == 404 && profileRoute && message == '接口不存在') {
+        throw PlatformApiException(code, '服务器暂未开放个人资料编辑');
+      }
       if (code != 0) {
         throw PlatformApiException(
           code,
@@ -1093,6 +1541,31 @@ class PlatformApi {
       }
       return map['data'];
     } on DioException catch (error) {
+      if ((profileRoute || clubWrite || (reviewRoute && post)) &&
+          error.response?.statusCode == 401) {
+        throw PlatformApiException(401, '登录已失效，请重新登录');
+      }
+      if (profileRoute) {
+        final status = error.response?.statusCode;
+        final fallback = switch (status) {
+          403 => '仅注册账号可编辑个人资料',
+          404 => '服务器暂未开放个人资料编辑',
+          413 => '头像超过服务器上传限制',
+          422 => '昵称或头像不符合要求',
+          _ => null,
+        };
+        if (fallback != null) {
+          final data = error.response?.data;
+          final message = data is Map ? data['msg'] : null;
+          throw PlatformApiException(
+            status!,
+            message is String && message.isNotEmpty ? message : fallback,
+          );
+        }
+      }
+      if (route == 'club/create' && error.response?.statusCode == 413) {
+        throw PlatformApiException(413, '图片合计超过服务器上传限制');
+      }
       AppLog.w('Platform', '${error.type.name} $route', error: error.message);
       throw PlatformApiException(-1, _dioErrorMessage(error));
     }

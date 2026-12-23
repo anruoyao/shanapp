@@ -26,10 +26,21 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   @override
   void initState() {
     super.initState();
+    PlatformSession.profileChanges.addListener(_onProfileChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(shelfModelProvider).refreshShelf();
     });
+  }
+
+  @override
+  void dispose() {
+    PlatformSession.profileChanges.removeListener(_onProfileChanged);
+    super.dispose();
+  }
+
+  void _onProfileChanged() {
+    if (mounted) setState(() {});
   }
 
   void _backToShelf() {
@@ -210,13 +221,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         children: [
           Icon(icon, size: 9, color: color),
           const SizedBox(width: 3),
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 10,
-              color: color,
-            ),
-          ),
+          Text(text, style: TextStyle(fontSize: 10, color: color)),
         ],
       ),
     );
@@ -261,10 +266,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ),
           const SizedBox(height: 3),
-          Text(
-            label,
-            style: TextStyle(fontSize: 11, color: p.inkSecondary),
-          ),
+          Text(label, style: TextStyle(fontSize: 11, color: p.inkSecondary)),
         ],
       ),
     );
@@ -337,11 +339,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               alignment: Alignment.center,
               child: Column(
                 children: [
-                  Icon(
-                    CupertinoIcons.book,
-                    size: 30,
-                    color: p.inkTertiary,
-                  ),
+                  Icon(CupertinoIcons.book, size: 30, color: p.inkTertiary),
                   const SizedBox(height: 8),
                   Text(
                     '书架还空着，快去书城淘几本好书吧',
@@ -381,11 +379,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
           child: Row(
             children: [
-              Icon(
-                CupertinoIcons.time,
-                size: 17,
-                color: p.accent,
-              ),
+              Icon(CupertinoIcons.time, size: 17, color: p.accent),
               const SizedBox(width: 9),
               Expanded(
                 child: Column(
@@ -393,20 +387,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   children: [
                     Text(
                       '我的阅读足迹',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: p.ink,
-                      ),
+                      style: TextStyle(fontSize: 13.5, color: p.ink),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       shelfCount > 0
                           ? '书架已收藏 $shelfCount 本好书，继续阅读吧'
                           : '从第一本书开始，记录你的阅读旅途',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: p.inkTertiary,
-                      ),
+                      style: TextStyle(fontSize: 11, color: p.inkTertiary),
                     ),
                   ],
                 ),
@@ -435,11 +423,7 @@ class _ShelfTile extends StatelessWidget {
   final AppPalette palette;
 
   void _open(BuildContext context) {
-    Routes.navigateTo(
-      context,
-      Routes.read,
-      params: {'read': jsonEncode(book)},
-    );
+    Routes.navigateTo(context, Routes.read, params: {'read': jsonEncode(book)});
   }
 
   @override
@@ -457,21 +441,14 @@ class _ShelfTile extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(3),
-                child: PicWidget(
-                  book.coverUrl,
-                  width: w,
-                  height: w / 0.75,
-                ),
+                child: PicWidget(book.coverUrl, width: w, height: w / 0.75),
               ),
               const SizedBox(height: 6),
               Text(
                 book.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: p.ink,
-                ),
+                style: TextStyle(fontSize: 12, color: p.ink),
               ),
             ],
           );

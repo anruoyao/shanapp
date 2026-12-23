@@ -1,6 +1,19 @@
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_models.dart';
 
+abstract final class PlatformClubUploadLimits {
+  static const maxImages = 9;
+  static const maxImageBytes = 5 * 1024 * 1024;
+  static const maxTotalBytes = 30 * 1024 * 1024;
+}
+
+class PlatformClubLikeState {
+  const PlatformClubLikeState({required this.liked, required this.count});
+
+  final bool liked;
+  final int count;
+}
+
 /// 书友圈中关联的作品。
 class PlatformClubBook {
   PlatformClubBook({
@@ -31,13 +44,15 @@ class PlatformClubBook {
 class PlatformClubAuthor {
   const PlatformClubAuthor({
     this.id = 0,
+    this.userCode = 0,
     this.nickname = '书友',
     this.avatar = '',
   });
 
   factory PlatformClubAuthor.fromJson(Map<String, dynamic> json) =>
       PlatformClubAuthor(
-        id: platformInt(json['author_id'] ?? json['ucode']),
+        id: platformInt(json['author_id']),
+        userCode: platformInt(json['ucode'] ?? json['user_code']),
         nickname: platformStr(json['nickname']).trim().isEmpty
             ? '书友'
             : platformStr(json['nickname']),
@@ -45,8 +60,30 @@ class PlatformClubAuthor {
       );
 
   final int id;
+
+  /// Public member code used by the profile API, not the internal member ID.
+  final int userCode;
   final String nickname;
   final String avatar;
+}
+
+/// Public image attached to a community topic.
+class PlatformClubImage {
+  const PlatformClubImage({this.position = 0, this.path = '', this.url = ''});
+
+  factory PlatformClubImage.fromJson(Map<String, dynamic> json) {
+    final path = platformStr(json['path']);
+    final rawUrl = platformStr(json['url']).trim();
+    return PlatformClubImage(
+      position: platformInt(json['position']),
+      path: path,
+      url: PlatformConfig.resolveMediaUrl(rawUrl.isEmpty ? path : rawUrl),
+    );
+  }
+
+  final int position;
+  final String path;
+  final String url;
 }
 
 /// 书友圈主题。
@@ -61,8 +98,14 @@ class PlatformClubTopic {
     this.updatedAt = '',
     this.author = const PlatformClubAuthor(),
     this.books = const [],
+    this.images = const [],
+    this.isPinned = false,
+    this.isFeatured = false,
+    this.isPinnedSummary = false,
     this.likeCount = 0,
     this.liked = false,
+    this.canDelete = false,
+    this.version = 0,
   });
 
   factory PlatformClubTopic.fromJson(Map<String, dynamic> json) {
@@ -82,8 +125,16 @@ class PlatformClubTopic {
         for (final item in platformMapList(json['books']))
           PlatformClubBook.fromJson(item),
       ],
+      images: [
+        for (final item in platformMapList(json['images']))
+          PlatformClubImage.fromJson(item),
+      ],
+      isPinned: platformBool(json['is_pinned']),
+      isFeatured: platformBool(json['is_featured']),
       likeCount: platformInt(json['like_count'] ?? json['likes']),
       liked: platformBool(json['liked']),
+      canDelete: json['can_delete'] == true,
+      version: platformInt(json['version']),
     );
   }
 
@@ -96,8 +147,38 @@ class PlatformClubTopic {
   final String updatedAt;
   final PlatformClubAuthor author;
   final List<PlatformClubBook> books;
+  final List<PlatformClubImage> images;
+  final bool isPinned;
+  final bool isFeatured;
+
+  /// WAP pinned-list rows omit author/body, so render them as compact links.
+  final bool isPinnedSummary;
   final int likeCount;
   final bool liked;
+
+  /// The server discloses the optimistic write version only to the owner.
+  final bool canDelete;
+  final int version;
+
+  PlatformClubTopic withLike(PlatformClubLikeState state) => PlatformClubTopic(
+    id: id,
+    authorId: authorId,
+    type: type,
+    title: title,
+    body: body,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    author: author,
+    books: books,
+    images: images,
+    isPinned: isPinned,
+    isFeatured: isFeatured,
+    isPinnedSummary: isPinnedSummary,
+    likeCount: state.count,
+    liked: state.liked,
+    canDelete: canDelete,
+    version: version,
+  );
 
   String get typeLabel => type == 'recommendation' ? '荐书' : '讨论';
 }

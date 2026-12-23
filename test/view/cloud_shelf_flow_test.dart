@@ -59,7 +59,20 @@ void main() {
             InterceptorsWrapper(
               onRequest: (req, handler) {
                 late Map<String, Object?> data;
-                if (req.queryParameters['r'] == 'books') {
+                if (req.queryParameters['r'] == 'book/reviews') {
+                  data = {
+                    'code': 0,
+                    'data': {
+                      'book_id': req.queryParameters['book_id'],
+                      'page': 1,
+                      'next_page': null,
+                      'total': 0,
+                      'public_count': 0,
+                      'list': [],
+                      'write_block_reason': '',
+                    },
+                  };
+                } else if (req.queryParameters['r'] == 'books') {
                   data = {
                     'code': 0,
                     'data': {'list': []},
@@ -124,6 +137,7 @@ void main() {
                         MaterialPageRoute(
                           builder: (_) => BookDetail(
                             PlatformBookDetail(book: second).toBookInfo(),
+                            api: api,
                           ),
                         ),
                       ),
