@@ -413,7 +413,11 @@ class _AuthorBookEditorPageState
     if (book == null || !checkOwner()) return;
     setState(() => _loadingCharacters = true);
     try {
-      final work = await widget.api.authorWork(owner, book.id);
+      final work = await widget.api.authorWork(
+        owner,
+        book.id,
+        includeChapters: false,
+      );
       if (!mounted || !isCurrent) return;
       setState(() {
         _charactersAvailable = work.book.charactersAvailable;

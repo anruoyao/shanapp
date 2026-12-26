@@ -55,9 +55,14 @@ class _AuthorApi extends PlatformApi {
   @override
   Future<PlatformAuthorWork> authorWork(
     PlatformAccount account,
-    int bookId,
-  ) async =>
-      PlatformAuthorWork(book: _book, chapters: deleted ? [] : [_chapter]);
+    int bookId, {
+    int? chapterLimit,
+    int? chapterBefore,
+    bool includeChapters = true,
+  }) async => PlatformAuthorWork(
+    book: _book,
+    chapters: deleted || !includeChapters ? [] : [_chapter],
+  );
 
   @override
   Future<PlatformAuthorChapter> authorChapter(

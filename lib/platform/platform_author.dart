@@ -325,16 +325,25 @@ class PlatformAuthorChapterDraft {
 }
 
 class PlatformAuthorWork {
-  const PlatformAuthorWork({required this.book, required this.chapters});
+  const PlatformAuthorWork({
+    required this.book,
+    required this.chapters,
+    this.chapterNextBefore,
+  });
 
-  static PlatformAuthorWork? tryParse(Object? value, int bookId) {
+  static PlatformAuthorWork? tryParse(
+    Object? value,
+    int bookId, {
+    bool includeChapters = true,
+  }) {
     final json = platformMap(value);
     final book = PlatformAuthorBook.fromJson(json);
-    if (book.id != bookId ||
-        book.title.trim().isEmpty ||
-        json['chapters'] is! List) {
-      return null;
+    if (book.id != bookId || book.title.trim().isEmpty) return null;
+    if (!includeChapters) {
+      // An older server can still send the full list. Leave it unparsed.
+      return PlatformAuthorWork(book: book, chapters: const []);
     }
+    if (json['chapters'] is! List) return null;
     final chapters = platformMapList(
       json['chapters'],
     ).map(PlatformAuthorChapter.fromJson).toList(growable: false);
@@ -343,11 +352,17 @@ class PlatformAuthorWork {
             chapters.length) {
       return null;
     }
-    return PlatformAuthorWork(book: book, chapters: chapters);
+    final next = platformInt(json['chapter_next_before']);
+    return PlatformAuthorWork(
+      book: book,
+      chapters: chapters,
+      chapterNextBefore: next > 0 ? next : null,
+    );
   }
 
   final PlatformAuthorBook book;
   final List<PlatformAuthorChapter> chapters;
+  final int? chapterNextBefore;
 }
 
 class PlatformAuthorBookEdit {

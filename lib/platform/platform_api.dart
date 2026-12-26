@@ -806,15 +806,26 @@ class PlatformApi {
 
   Future<PlatformAuthorWork> authorWork(
     PlatformAccount account,
-    int bookId,
-  ) async =>
+    int bookId, {
+    int? chapterLimit,
+    int? chapterBefore,
+    bool includeChapters = true,
+  }) async =>
       PlatformAuthorWork.tryParse(
         await _send(
           'author/book',
           authToken: account.token,
-          query: {'book_id': bookId},
+          query: {
+            'book_id': bookId,
+            if (!includeChapters) 'include_chapters': 0,
+            if (includeChapters && chapterLimit != null)
+              'chapter_limit': chapterLimit,
+            if (includeChapters && chapterBefore != null)
+              'chapter_before': chapterBefore,
+          },
         ),
         bookId,
+        includeChapters: includeChapters,
       ) ??
       (throw PlatformApiException(-1, '作品详情返回格式异常'));
 

@@ -154,6 +154,74 @@ void main() {
     },
   );
 
+  test(
+    'author work opts into pages or metadata without requiring rollout',
+    () async {
+      final requests = <Map<String, dynamic>>[];
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (opts, handler) {
+              requests.add(opts.queryParameters);
+              final data = switch (requests.length) {
+                1 => {
+                  ..._book,
+                  'chapters': [_chapter],
+                  'chapter_next_before': 7,
+                },
+                2 => {..._book, 'chapters': [], 'chapter_next_before': 0},
+                _ => {
+                  ..._book,
+                  'chapters': [_chapter],
+                }, // Old server.
+              };
+              handler.resolve(
+                Response(requestOptions: opts, data: {'code': 0, 'data': data}),
+              );
+            },
+          ),
+        );
+      final api = PlatformApi(dio: dio);
+
+      final first = await api.authorWork(_account, 42, chapterLimit: 50);
+      expect(first.chapters.single.id, 7);
+      expect(first.chapterNextBefore, 7);
+
+      final end = await api.authorWork(
+        _account,
+        42,
+        chapterLimit: 50,
+        chapterBefore: first.chapterNextBefore,
+      );
+      expect(end.chapters, isEmpty);
+      expect(end.chapterNextBefore, isNull);
+
+      final legacy = await api.authorWork(_account, 42, chapterLimit: 50);
+      expect(legacy.chapters.single.id, 7);
+      expect(legacy.chapterNextBefore, isNull);
+
+      final metadata = await api.authorWork(
+        _account,
+        42,
+        includeChapters: false,
+      );
+      expect(metadata.book.editorName, '责编');
+      expect(metadata.chapters, isEmpty);
+      expect(metadata.chapterNextBefore, isNull);
+      expect(requests, [
+        {'r': 'author/book', 'book_id': 42, 'chapter_limit': 50},
+        {
+          'r': 'author/book',
+          'book_id': 42,
+          'chapter_limit': 50,
+          'chapter_before': 7,
+        },
+        {'r': 'author/book', 'book_id': 42, 'chapter_limit': 50},
+        {'r': 'author/book', 'book_id': 42, 'include_chapters': 0},
+      ]);
+    },
+  );
+
   test('reject wrong work identities and missing editable content', () async {
     final api = PlatformApi(
       dio: Dio()
