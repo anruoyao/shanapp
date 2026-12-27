@@ -8,6 +8,7 @@ import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_navigation.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
 import 'package:book/view/book/platform_rank_page.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -43,7 +44,10 @@ class _CategoryPageState extends State<CategoryPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('categories', _directoryScreen(context));
+
+  Widget _directoryScreen(BuildContext context) {
     final p = AppPalette.of(context);
     return Scaffold(
       backgroundColor: p.sheet,
@@ -222,7 +226,10 @@ class _CategoryStorePageState extends State<_CategoryStorePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('category/store', _storeScreen(context));
+
+  Widget _storeScreen(BuildContext context) {
     final p = AppPalette.of(context);
     final shortcuts = <(String, IconData, Color, VoidCallback)>[
       ('全部', Icons.library_books_rounded, const Color(0xFF9370E8), _openWorks),
@@ -444,7 +451,10 @@ class _CategoryWorksPageState extends State<CategoryWorksPage> {
   late String _state = widget.initialState;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('books', _worksScreen(context));
+
+  Widget _worksScreen(BuildContext context) {
     final p = AppPalette.of(context);
     final sort = _sort;
     final state = _state;

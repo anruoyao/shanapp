@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:book/common/app_log.dart';
 import 'package:book/entity/book.dart';
+import 'package:book/platform/platform_activity.dart';
 import 'package:book/platform/platform_author.dart';
 import 'package:book/platform/platform_book_reviews.dart';
 import 'package:book/platform/platform_book_support.dart';
@@ -45,11 +46,14 @@ const _userProfileRoute = 'user/profile';
 /// 统一返回 `{code, msg, data}`，`code == 0` 表示成功；
 /// 登录后自动携带 `Authorization: Bearer <token>`。
 class PlatformApi {
-  PlatformApi({Dio? dio}) : _dio = dio ?? _buildDio();
+  PlatformApi({Dio? dio, PlatformActivity? activity})
+    : _dio = dio ?? _buildDio(),
+      activity = activity ?? PlatformActivity.instance;
 
   static final PlatformApi instance = PlatformApi();
 
   final Dio _dio;
+  final PlatformActivity activity;
 
   static Dio _buildDio() => Dio(
     BaseOptions(
@@ -1489,6 +1493,10 @@ class PlatformApi {
         explicitAuth &&
         (route == 'chapter' ||
             _dio.options.queryParameters.containsKey('token'));
+    final pulse =
+        post || explicitAuth || _dio.options.queryParameters.containsKey('token')
+        ? null
+        : activity.prepare(route, query, token);
     try {
       final response = await _dio.request<Object?>(
         PlatformConfig.apiBase,
@@ -1502,6 +1510,8 @@ class PlatformApi {
         },
         options: Options(
           method: post ? 'POST' : 'GET',
+          // A first-party visitor header must not follow redirects to another host.
+          followRedirects: pulse == null ? null : false,
           // Let Dio derive multipart Content-Type with the FormData boundary.
           contentType: post && (reviewRoute || route == 'club/delete')
               ? Headers.jsonContentType
@@ -1510,6 +1520,7 @@ class PlatformApi {
           // Dio merges BaseOptions headers into each request. An explicit
           // bearer (including an empty guest token) must take precedence.
           headers: {
+            ...?pulse?.headers,
             if (explicitAuth) ...{'X-Token': null, 'Cookie': null},
             if (explicitAuth || token.isNotEmpty)
               'Authorization': token.isEmpty ? null : 'Bearer $token',
@@ -1549,6 +1560,9 @@ class PlatformApi {
           message.isEmpty ? '请求失败（$code）' : message,
           map['data'],
         );
+      }
+      if (pulse != null && map['code'] == 0 && response.statusCode == 200) {
+        pulse.accept(response.headers, map['data']);
       }
       return map['data'];
     } on DioException catch (error) {

@@ -2,6 +2,7 @@ import 'package:book/common/app_colors.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -93,7 +94,10 @@ class _PlatformRankPageState extends State<PlatformRankPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('rank', _rankScreen(context));
+
+  Widget _rankScreen(BuildContext context) {
     final p = AppPalette.of(context);
     return Scaffold(
       backgroundColor: p.canvas,

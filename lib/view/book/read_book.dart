@@ -4,6 +4,7 @@ import 'package:book/common/app_colors.dart';
 import 'package:book/common/app_log.dart';
 import 'package:book/common/pic_widget.dart';
 import 'package:book/entity/book.dart';
+import 'package:book/platform/platform_activity.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_config.dart';
 import 'package:book/platform/platform_content_repository.dart';
@@ -18,6 +19,7 @@ import 'package:book/store/providers.dart';
 import 'package:book/view/book/paragraph_comment_sheet.dart';
 import 'package:book/view/book/reader_title_page.dart';
 import 'package:book/view/book/subscription_flow.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_book_reader/flutter_book_reader.dart' as reader;
@@ -109,9 +111,10 @@ class _ReadBookState extends ConsumerState<ReadBook> {
   }
 
   void _onSessionChanged() {
-    _controller.invalidateChapterContent();
     _paragraphs.clear();
+    _paragraphRequests.clear();
     _lastParagraphChapter = null;
+    _controller.invalidateChapterContent();
     if (mounted) setState(() => _paragraphCounts = const {});
   }
 
@@ -241,8 +244,10 @@ class _ReadBookState extends ConsumerState<ReadBook> {
 
   Future<List<PlatformParagraph>> _loadParagraphs(int chapter, int chapterId) {
     return _paragraphRequests.putIfAbsent(chapter, () async {
+      final revision = PlatformSession.revision;
       try {
         final published = await _api.paragraphCommentSummary(chapterId);
+        if (!mounted || PlatformSession.revision != revision) return const [];
         final body = _controller.chapterBody(chapter);
         final matches = body == null
             ? const <PlatformParagraph>[]
@@ -253,7 +258,9 @@ class _ReadBookState extends ConsumerState<ReadBook> {
         }
         return matches;
       } finally {
-        _paragraphRequests.remove(chapter);
+        if (PlatformSession.revision == revision) {
+          _paragraphRequests.remove(chapter);
+        }
       }
     });
   }
@@ -537,8 +544,37 @@ class _ReadBookState extends ConsumerState<ReadBook> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  ActivityPage? _visiblePage() {
+    if (widget.book.sourceUrl != PlatformConfig.sourceUrl ||
+        _controller.isMenuVisible ||
+        _controller.isMenuPanelExpanded) {
+      return null;
+    }
+    final position = _controller.position;
+    if (position == null || position.isTitlePage || !_canSavePosition()) {
+      return null;
+    }
+    final index = position.chapterIndex;
+    final id = _platformChapterId(index);
+    if (id == null ||
+        id <= 0 ||
+        _controller.chapterBody(index)?.isNotEmpty != true ||
+        _source.chapters[index].id !=
+            PlatformConfig.chapterKey(widget.book.id, id)) {
+      return null;
+    }
+    return (kind: 'chapter', id: id);
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ActivitySurface(
+    activity: _api.activity,
+    page: _visiblePage,
+    changes: _controller,
+    child: _buildReader(context),
+  );
+
+  Widget _buildReader(BuildContext context) {
     final chapterId = widget.chapterId;
     return PopScope(
       canPop: _canPop,

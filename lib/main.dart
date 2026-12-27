@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:book/app_init.dart';
+import 'package:book/platform/platform_activity.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/service/firebase_bootstrap.dart';
 import 'package:book/store/providers.dart';
@@ -112,6 +113,7 @@ class _LaunchSplashState extends State<_LaunchSplash>
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
         setState(() => _visible = false);
+        PlatformActivity.instance.initialize();
       }
     });
     // 等首帧绘制后再开始，确保渐显从白色背景开始。

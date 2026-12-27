@@ -7,6 +7,7 @@ import 'package:book/view/book/book_shelf.dart';
 import 'package:book/view/book/home_page.dart';
 import 'package:book/view/community/community_page.dart';
 import 'package:book/view/person/me_page.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -57,14 +58,17 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: [
-          HomePage(active: _index == 0),
-          BookShelf(active: _index == 1),
-          CommunityPage(active: _index == 2),
-          Me(embedded: true),
-        ],
+      body: ActivitySurface.browse(
+        const ['home', 'shelf/list', 'club/feed', 'profile'][_index],
+        IndexedStack(
+          index: _index,
+          children: [
+            HomePage(active: _index == 0),
+            BookShelf(active: _index == 1),
+            CommunityPage(active: _index == 2),
+            Me(embedded: true),
+          ],
+        ),
       ),
       bottomNavigationBar: _TabBar(index: _index, onTap: _switchTo),
     );

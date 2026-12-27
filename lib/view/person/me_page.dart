@@ -9,6 +9,7 @@ import 'package:book/common/read_setting.dart';
 import 'package:book/entity/book.dart';
 import 'package:book/event/event.dart';
 import 'package:book/main.dart';
+import 'package:book/platform/platform_activity.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_session.dart';
 import 'package:book/route/routes.dart';
@@ -24,6 +25,7 @@ import 'package:book/view/person/public_user_profile_page.dart';
 import 'package:book/view/person/recharge_page.dart';
 import 'package:book/view/person/rewards_page.dart';
 import 'package:book/view/person/message_center_page.dart';
+import 'package:book/view/system/activity_choice.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/cupertino.dart';
@@ -286,6 +288,15 @@ class Me extends ConsumerWidget {
                             AppUpdateService.instance.checkUpdate(context);
                           },
                         ),
+                        if (PlatformActivity.supported)
+                          ValueListenableBuilder<bool?>(
+                            valueListenable: PlatformActivity.instance.consent,
+                            builder: (_, enabled, _) => _settingRow(
+                              p,
+                              '站内阅读统计 · ${enabled == true ? '已开启' : '未开启'}',
+                              onTap: () => showActivityChoice(sheetContext),
+                            ),
+                          ),
                         _settingRow(
                           p,
                           '运行日志',

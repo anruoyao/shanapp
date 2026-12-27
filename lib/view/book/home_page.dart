@@ -12,6 +12,7 @@ import 'package:book/store/providers.dart';
 import 'package:book/view/book/category_page.dart';
 import 'package:book/view/book/platform_book_list_page.dart';
 import 'package:book/view/book/platform_rank_page.dart';
+import 'package:book/view/system/activity_choice.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/cupertino.dart';
@@ -84,6 +85,7 @@ class _HomePageState extends ConsumerState<HomePage>
                 ),
               ),
             ),
+            if (widget.active && model.home != null) const ActivityNotice(),
             if (model.loading && model.home != null)
               LinearProgressIndicator(
                 minHeight: 2,

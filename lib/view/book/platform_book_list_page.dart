@@ -3,6 +3,7 @@ import 'package:book/common/pic_widget.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_models.dart';
 import 'package:book/platform/platform_navigation.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -21,7 +22,10 @@ class PlatformBookListPage extends StatelessWidget {
   final bool showRank;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('books', _listScreen(context));
+
+  Widget _listScreen(BuildContext context) {
     final p = AppPalette.of(context);
     return Scaffold(
       backgroundColor: p.canvas,

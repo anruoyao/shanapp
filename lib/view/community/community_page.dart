@@ -12,6 +12,7 @@ import 'package:book/view/community/community_composer_page.dart';
 import 'package:book/view/community/community_interactions.dart';
 import 'package:book/view/community/community_topic_menu.dart';
 import 'package:book/view/person/public_user_profile_page.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -611,7 +612,10 @@ class _CommunityTopicPageState extends State<CommunityTopicPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('club/topic', _topicScreen(context));
+
+  Widget _topicScreen(BuildContext context) {
     final page = _page;
     return Scaffold(
       backgroundColor: _clubCanvas,

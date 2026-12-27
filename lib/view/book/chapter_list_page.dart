@@ -14,6 +14,7 @@ import 'package:book/reader/platform_reader_progress_store.dart';
 import 'package:book/reader/reader_preferences.dart';
 import 'package:book/route/routes.dart';
 import 'package:book/view/book/subscription_flow.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:flutter/cupertino.dart';
@@ -293,7 +294,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('catalog', _catalogScreen(context));
+
+  Widget _catalogScreen(BuildContext context) {
     final p = AppPalette.of(context);
     final name = _book.name.trim();
     return AnnotatedRegion<SystemUiOverlayStyle>(

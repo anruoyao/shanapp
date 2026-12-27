@@ -18,6 +18,7 @@ import 'package:book/view/book/book_review_section.dart';
 import 'package:book/view/book/book_support_page.dart';
 import 'package:book/view/book/subscription_flow.dart';
 import 'package:book/view/person/profile_page.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:book/widgets/skeleton.dart';
 import 'package:bot_toast/bot_toast.dart';
@@ -88,6 +89,20 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         ? PlatformConfig.bookIdOf(info.id) ??
               PlatformConfig.bookIdOf(info.bookUrl)
         : null;
+    return ActivitySurface(
+      activity: widget.api?.activity,
+      page: () => reviewBookId != null && reviewBookId > 0
+          ? (kind: 'book', id: reviewBookId)
+          : null,
+      child: _buildDetail(context, reviewBookId, support),
+    );
+  }
+
+  Widget _buildDetail(
+    BuildContext context,
+    int? reviewBookId,
+    PlatformBookSupport? support,
+  ) {
     final p = AppPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return AnnotatedRegion<SystemUiOverlayStyle>(

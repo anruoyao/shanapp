@@ -5,6 +5,7 @@ import 'package:book/model/search_model.dart';
 import 'package:book/platform/platform_api.dart';
 import 'package:book/platform/platform_navigation.dart';
 import 'package:book/store/providers.dart';
+import 'package:book/view/system/activity_surface.dart';
 import 'package:book/widgets/pressable.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -132,7 +133,10 @@ class _SearchState extends ConsumerState<Search> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ActivitySurface.browse('search', _searchScreen(context));
+
+  Widget _searchScreen(BuildContext context) {
     final d = ref.watch(searchModelProvider);
     final p = AppPalette.of(context);
     return Scaffold(
